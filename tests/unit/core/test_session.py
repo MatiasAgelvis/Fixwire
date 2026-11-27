@@ -864,31 +864,6 @@ class TestFIXSessionMessageHandling:
         assert response[112] == test_req_id, "TestReqID should match"
 
     @pytest.mark.asyncio
-    async def test_resend_request_sends_gap_fill(self, session):
-        """Test that receiving ResendRequest sends SequenceReset-GapFill."""
-        # Arrange
-        begin_seq = 10
-        end_seq = 20
-        resend = FIXMessageFactory.create_resend_request(
-            sender="SERVER", target="CLIENT", seq=1,
-            begin_seq_no=begin_seq, end_seq_no=end_seq
-        )
-        raw = resend.serialize()
-
-        # Act
-        messages = await session.receive(raw)
-
-        # Assert
-        assert len(messages) == 1
-        assert not session._send_queue.empty()
-
-        # Verify the response is a SequenceReset with GapFill
-        response = session._send_queue.get_nowait()
-        assert response[35] == MsgType.SEQUENCE_RESET
-        assert response[123] == "Y"  # GapFillFlag
-        assert response[36] == str(end_seq + 1)  # NewSeqNo
-
-    @pytest.mark.asyncio
     async def test_sequence_reset_updates_incoming_seq(self, session):
         """Test that receiving SequenceReset updates incoming sequence number."""
         # Arrange

@@ -59,6 +59,11 @@ class _FailingOutbox:
     async def append(self, key, seq, data: bytes) -> None:
         raise OutboxError("disk full")
 
+    async def get_records(
+        self, key, begin: int, end: int = 0
+    ) -> list[tuple[int, bytes]]:
+        return []
+
     async def get_range(self, key, begin: int, end: int = 0) -> list[bytes]:
         return []
 
