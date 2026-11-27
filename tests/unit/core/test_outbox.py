@@ -51,6 +51,20 @@ class TestInMemoryOutbox:
         assert result == [b"m2", b"m3", b"m4"]
 
     @pytest.mark.asyncio
+    async def test_records_pair_each_message_with_its_sequence(self):
+        """A resend needs the MsgSeqNum alongside the bytes."""
+        # Arrange
+        outbox = InMemoryOutbox()
+        for seq in (1, 2, 3):
+            await outbox.append(KEY, seq, b"m" + str(seq).encode())
+
+        # Act
+        result = await outbox.get_records(KEY, 2, 3)
+
+        # Assert
+        assert result == [(2, b"m2"), (3, b"m3")]
+
+    @pytest.mark.asyncio
     async def test_end_zero_means_no_upper_bound(self):
         """FIX uses EndSeqNo=0 for 'everything from here on'."""
         # Arrange
