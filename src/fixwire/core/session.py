@@ -17,7 +17,7 @@ import structlog
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.message import FIXMessage
 from fixwire.core.outbox import InMemoryOutbox, Outbox
-from fixwire.core.parser import FIXParser, ParserConfig
+from fixwire.core.parser import FIXParseError, FIXParser, ParserConfig
 from fixwire.core.sequence import InMemorySequenceStore, SequenceState, SequenceStore
 from fixwire.core.tags import MsgType, Tags
 from fixwire.core.time import utc_now
@@ -66,6 +66,11 @@ _SESSION_LEVEL_MSG_TYPES: frozenset[MsgType] = frozenset({
     MsgType.SEQUENCE_RESET,
     MsgType.REJECT,
 })
+
+# Administrative traffic is never replayed: re-emitting a Logon, Heartbeat or
+# Reject would repeat an action the peer has already taken. It is gap-filled
+# instead, which is the same distinction the send guard draws.
+_NON_REPLAYABLE_MSG_TYPES: frozenset[MsgType] = _SESSION_LEVEL_MSG_TYPES
 
 
 @dataclass
@@ -575,22 +580,144 @@ class FIXSession:
             await self.send(heartbeat)
 
     async def _handle_resend_request(self, msg: FIXMessage) -> None:
-        """Handle ResendRequest message."""
+        """Answer a peer's ResendRequest from the outbox.
+
+        Application messages are re-emitted with their original MsgSeqNum,
+        ``PossDupFlag=Y`` and ``OrigSendingTime``. Administrative messages,
+        pruned records, and entries that no longer parse are covered by a
+        SequenceReset-GapFill so the peer's expected number still advances.
+
+        The burst reuses numbers assigned when each message was first sent,
+        so it must not touch the outgoing counter, persist it, or append to
+        the outbox.
+        """
         begin_seq = msg.begin_sequence_number
-        end_seq = msg.end_sequence_number
+        requested_end = msg.end_sequence_number
 
         logger.info("session.resend_request",
-                   begin=begin_seq,
-                   end=end_seq)
+                    begin=begin_seq,
+                    end=requested_end)
 
-        # For now, send SequenceReset-GapFill
-        # TODO: Implement actual message resend
-        new_seq = end_seq + 1 if end_seq > 0 else self._state.outgoing_seq_num + 1
-        seq_reset = FIXMessage()
-        seq_reset.msg_type = MsgType.SEQUENCE_RESET
-        seq_reset.set(Tags.NEW_SEQ_NO, str(new_seq))
-        seq_reset.set(Tags.GAP_FILL_FLAG, "Y")
-        await self.send(seq_reset)
+        last_sent = self._state.outgoing_seq_num
+        end_seq = last_sent if requested_end == 0 else min(requested_end, last_sent)
+        if begin_seq < 1 or begin_seq > end_seq:
+            logger.warning("session.resend_request_empty",
+                           begin=begin_seq,
+                           end=requested_end,
+                           last_sent=last_sent,
+                           sender=self.config.sender_comp_id,
+                           target=self.config.target_comp_id)
+            return
+
+        # One await, then a synchronous enqueue: a concurrent send can run
+        # while the range is read, but never inside the burst itself.
+        records = await self._outbox.get_records(
+            self._session_key, begin_seq, end_seq
+        )
+        burst = self._build_resend_burst(begin_seq, end_seq, records)
+        for resent in burst:
+            self._enqueue_resent(resent)
+
+        gap_fills = sum(
+            1 for resent in burst if resent.msg_type == MsgType.SEQUENCE_RESET
+        )
+        logger.info("session.resend_replayed",
+                    begin=begin_seq,
+                    end=end_seq,
+                    replayed=len(burst) - gap_fills,
+                    gap_filled=gap_fills,
+                    sender=self.config.sender_comp_id,
+                    target=self.config.target_comp_id)
+
+    def _build_resend_burst(
+        self,
+        begin: int,
+        end: int,
+        records: list[tuple[int, bytes]],
+    ) -> list[FIXMessage]:
+        """Turn stored records into replays, with gap fills over the holes.
+
+        A missing record, a gap in the stored range, an administrative
+        message, or an entry that fails to parse all extend the pending gap;
+        an application message closes it.
+        """
+        burst: list[FIXMessage] = []
+        gap_start: int | None = None
+        cursor = begin
+
+        for seq, data in records:
+            if seq > cursor and gap_start is None:
+                gap_start = cursor
+
+            stored = self._parse_stored(data)
+            if stored is None:
+                logger.warning("session.resend_record_unreadable",
+                               seq=seq,
+                               sender=self.config.sender_comp_id,
+                               target=self.config.target_comp_id)
+            if stored is None or stored.msg_type in _NON_REPLAYABLE_MSG_TYPES:
+                if gap_start is None:
+                    gap_start = seq
+            else:
+                if gap_start is not None:
+                    burst.append(self._gap_fill(gap_start, seq))
+                    gap_start = None
+                burst.append(self._as_replay(stored))
+            cursor = seq + 1
+
+        if gap_start is None and cursor <= end:
+            gap_start = cursor
+        if gap_start is not None:
+            burst.append(self._gap_fill(gap_start, end + 1))
+        return burst
+
+    def _parse_stored(self, data: bytes) -> FIXMessage | None:
+        """Rebuild one stored message; None if the bytes are unusable."""
+        try:
+            parsed = FIXParser(self.config.parser).parse(data)
+        except FIXParseError:
+            return None
+        return parsed[0] if parsed else None
+
+    @staticmethod
+    def _as_replay(stored: FIXMessage) -> FIXMessage:
+        """Mark a stored message as a retransmission, keeping its number."""
+        original_sending_time = stored.get(Tags.SENDING_TIME)
+        stored.set(Tags.POSS_DUP_FLAG, "Y")
+        if original_sending_time:
+            stored.set(Tags.ORIG_SENDING_TIME, original_sending_time)
+        return stored
+
+    def _gap_fill(self, start: int, new_seq_no: int) -> FIXMessage:
+        """A SequenceReset-GapFill covering ``[start, new_seq_no)``."""
+        return FIXMessageFactory.create_sequence_reset(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=start,
+            new_seq_no=new_seq_no,
+            gap_fill=True,
+        )
+
+    def _enqueue_resent(self, msg: FIXMessage) -> None:
+        """Queue a message whose sequence number is already assigned.
+
+        Only the resend path calls this: a burst re-emits numbers handed out
+        when the messages were first sent, so it must not take a new number,
+        persist the counter, or append to the outbox.
+
+        Raises:
+            SessionQueueFullError: The outbound queue is full. The counter
+                has not moved either way.
+        """
+        if self._send_queue.full():
+            raise SessionQueueFullError(
+                f"Outbound queue is full ({self._send_queue.maxsize}); "
+                "the transport is not draining"
+            )
+        msg.sender = self.config.sender_comp_id
+        msg.target = self.config.target_comp_id
+        msg.sending_time = utc_now()
+        self._send_queue.put_nowait(msg)
 
     async def _handle_reject(self, msg: FIXMessage) -> None:
         """Handle Reject message."""
