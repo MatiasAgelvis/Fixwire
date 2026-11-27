@@ -133,6 +133,9 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.sequence_too_low` | error | MsgSeqNum below expected: session terminated |
 | `session.duplicate_ignored` | debug | Low MsgSeqNum with PossDupFlag=Y |
 | `session.resend_request` | info | Peer asked for a range |
+| `session.resend_replayed` | info | Range answered: replays and gap fills queued |
+| `session.resend_request_empty` | warning | Range starts past our last sent message; nothing to answer |
+| `session.resend_record_unreadable` | warning | Stored message could not be rebuilt; gap-filled |
 | `session.sequence_reset` | info | SequenceReset (123=N) applied |
 | `session.gap_fill` | info | SequenceReset-GapFill applied |
 | `session.gap_fill_stale` | warning | GapFill would have moved backwards; ignored |
