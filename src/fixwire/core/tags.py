@@ -54,6 +54,30 @@ class MsgType(StrEnum):
     ALLOCATION_REPORT_ACK = "AS"
 
 
+class SessionRejectReason(IntEnum):
+    """SessionRejectReason (Tag 373) values used by a Reject (3)."""
+
+    INVALID_TAG_NUMBER = 0
+    REQUIRED_TAG_MISSING = 1
+    TAG_NOT_DEFINED_FOR_THIS_MESSAGE_TYPE = 2
+    UNDEFINED_TAG = 3
+    TAG_SPECIFIED_WITHOUT_A_VALUE = 4
+    VALUE_IS_INCORRECT = 5
+    INCORRECT_DATA_FORMAT_FOR_VALUE = 6
+    DECRYPTION_PROBLEM = 7
+    SIGNATURE_PROBLEM = 8
+    COMPID_PROBLEM = 9
+    SENDINGTIME_ACCURACY_PROBLEM = 10
+    INVALID_MSGTYPE = 11
+    XML_VALIDATION_ERROR = 12
+    TAG_APPEARS_MORE_THAN_ONCE = 13
+    TAG_SPECIFIED_OUT_OF_REQUIRED_ORDER = 14
+    REPEATING_GROUP_FIELDS_OUT_OF_ORDER = 15
+    INCORRECT_NUMINGROUP_COUNT_FOR_REPEATING_GROUP = 16
+    NON_DATA_VALUE_INCLUDES_FIELD_DELIMITER = 17
+    OTHER = 99
+
+
 class Tags(IntEnum):
     """FIX 4.4 field numbers used by this engine.
 
@@ -374,8 +398,8 @@ REQUIRED_TAGS: dict[str, list[int]] = {
     "0": HEADER_TAGS,  # Heartbeat
     "1": HEADER_TAGS + [112],  # TestRequest
     "2": HEADER_TAGS + [7, 16],  # ResendRequest
-    "3": HEADER_TAGS + [45, 371, 372],  # Reject
-    "4": HEADER_TAGS + [36, 123],  # SequenceReset
+    "3": HEADER_TAGS + [45],  # Reject (371/372 are optional per spec)
+    "4": HEADER_TAGS + [36],  # SequenceReset (123 is optional)
     "5": HEADER_TAGS,  # Logout
     "A": HEADER_TAGS + [98, 108],  # Logon
     "D": HEADER_TAGS + [11, 21, 55, 54, 38, 40],  # NewOrderSingle
