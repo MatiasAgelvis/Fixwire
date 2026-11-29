@@ -70,6 +70,20 @@ class TestFileOutbox:
         assert result == [b"m2", b"m3", b"m4"]
 
     @pytest.mark.asyncio
+    async def test_records_pair_each_message_with_its_sequence(self, tmp_path):
+        """A resend needs the MsgSeqNum alongside the bytes."""
+        # Arrange
+        outbox = _store(tmp_path)
+        for seq in (1, 2, 3):
+            await outbox.append(KEY, seq, b"m" + str(seq).encode())
+
+        # Act
+        result = await outbox.get_records(KEY, 2, 3)
+
+        # Assert
+        assert result == [(2, b"m2"), (3, b"m3")]
+
+    @pytest.mark.asyncio
     async def test_missing_session_returns_nothing(self, tmp_path):
         """No journal means nothing to replay."""
         # Arrange

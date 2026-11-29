@@ -72,17 +72,22 @@ class FileOutbox:
             self._write(path, key, self._records(path, key)[-self._max // 2:])
             self._counts[key] = self._max // 2
 
-    async def get_range(
+    async def get_records(
         self, key: SessionKey, begin: int, end: int = 0
-    ) -> list[bytes]:
+    ) -> list[tuple[int, bytes]]:
         path = self._path(key)
         if not path.exists():
             return []
         return [
-            data
+            (seq, data)
             for seq, data in self._records(path, key)
             if seq >= begin and (end == 0 or seq <= end)
         ]
+
+    async def get_range(
+        self, key: SessionKey, begin: int, end: int = 0
+    ) -> list[bytes]:
+        return [data for _, data in await self.get_records(key, begin, end)]
 
     async def prune(self, key: SessionKey, through: int) -> None:
         path = self._path(key)

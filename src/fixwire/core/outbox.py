@@ -36,6 +36,17 @@ class Outbox(Protocol):
         """Store ``data`` under ``seq`` for this session."""
         ...
 
+    async def get_records(
+        self, key: SessionKey, begin: int, end: int = 0
+    ) -> list[tuple[int, bytes]]:
+        """Return ``(seq, data)`` pairs with ``begin <= seq <= end``, oldest first.
+
+        A resend walks the range and must know which number each record
+        covers, so the MsgSeqNum travels with the bytes. ``end=0`` means no
+        upper bound, matching FIX's EndSeqNo convention.
+        """
+        ...
+
     async def get_range(
         self, key: SessionKey, begin: int, end: int = 0
     ) -> list[bytes]:
@@ -90,15 +101,20 @@ class InMemoryOutbox:
         while len(records) > self._max:
             del records[min(records)]
 
-    async def get_range(
+    async def get_records(
         self, key: SessionKey, begin: int, end: int = 0
-    ) -> list[bytes]:
+    ) -> list[tuple[int, bytes]]:
         records = self._messages.get(key, {})
         return [
-            records[seq]
+            (seq, records[seq])
             for seq in sorted(records)
             if seq >= begin and (end == 0 or seq <= end)
         ]
+
+    async def get_range(
+        self, key: SessionKey, begin: int, end: int = 0
+    ) -> list[bytes]:
+        return [data for _, data in await self.get_records(key, begin, end)]
 
     async def prune(self, key: SessionKey, through: int) -> None:
         records = self._messages.get(key)
