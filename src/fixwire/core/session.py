@@ -19,7 +19,7 @@ from fixwire.core.message import FIXMessage
 from fixwire.core.outbox import InMemoryOutbox, Outbox
 from fixwire.core.parser import FIXParseError, FIXParser, ParserConfig
 from fixwire.core.sequence import InMemorySequenceStore, SequenceState, SequenceStore
-from fixwire.core.tags import MsgType, Tags
+from fixwire.core.tags import REQUIRED_TAGS, MsgType, SessionRejectReason, Tags
 from fixwire.core.time import utc_now
 
 logger = structlog.get_logger()
@@ -407,6 +407,14 @@ class FIXSession:
         if not await self._check_incoming_sequence(msg):
             return
 
+        # A parsed message can still lack a field its type requires. That is
+        # a message error, not a session error: the peer's MsgSeqNum was
+        # valid, so reject the content and carry on.
+        missing_tag = self._missing_required_tag(msg)
+        if missing_tag is not None:
+            await self._reject_missing_tag(msg, missing_tag)
+            return
+
         # Session level messages
         if msg_type == MsgType.LOGON:
             await self._handle_logon(msg)
@@ -429,6 +437,58 @@ class FIXSession:
             self._callback_dispatcher(msg)
         else:
             await self.notify_callbacks(msg)
+
+    def _missing_required_tag(self, msg: FIXMessage) -> int | None:
+        """Return the first required tag missing from a session message.
+
+        Only session-level messages are checked. Application schemas belong
+        to the API layer: their requirements are conditional (OrderQty
+        depends on OrdType, for example) and a static list cannot express
+        them.
+
+        A Reject is never validated, because a second Reject in response
+        could bounce between two engines forever.
+        """
+        if msg.msg_type not in _SESSION_LEVEL_MSG_TYPES:
+            return None
+        if msg.msg_type == MsgType.REJECT:
+            return None
+        for tag in REQUIRED_TAGS.get(msg.msg_type, ()):
+            if not msg.has(tag):
+                return tag
+        return None
+
+    async def _reject_missing_tag(self, msg: FIXMessage, tag: int) -> None:
+        """Tell the peer which required tag its message lacked.
+
+        The message is not dispatched and the incoming sequence is not
+        rewound: the peer sent the right number with the wrong content.
+        """
+        if self.status in (
+            SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
+        ) and msg.sender:
+            # The handshake has not taught us the peer yet; answer the
+            # sender we just saw rather than the configured placeholder.
+            self.config.target_comp_id = msg.sender
+
+        logger.warning("session.reject_sent",
+                       ref_seq=msg.sequence,
+                       ref_tag=tag,
+                       msg_type=msg.msg_type,
+                       sender=self.config.sender_comp_id,
+                       target=self.config.target_comp_id)
+
+        reject = FIXMessageFactory.create_reject(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=0,  # Will be set by send()
+            ref_seq_num=msg.sequence,
+            ref_tag_id=tag,
+            ref_msg_type=msg.msg_type,
+            session_reject_reason=SessionRejectReason.REQUIRED_TAG_MISSING,
+            text=f"Required tag missing: {tag}",
+        )
+        await self.send(reject)
 
     async def _check_incoming_sequence(self, msg: FIXMessage) -> bool:
         """Verify MsgSeqNum (34) against the expected next incoming number.

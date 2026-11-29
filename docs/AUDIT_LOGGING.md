@@ -143,6 +143,7 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.sequence_restored` | info | Persisted numbers adopted |
 | `session.sequences_reset` | info | Local reset requested at connect |
 | `session.rejected` | warning | Peer sent a Reject |
+| `session.reject_sent` | warning | Inbound session message answered with a Reject (`ref_seq`, `ref_tag`) |
 | `session.callback_error` | warning | An application callback raised |
 
 ### `runner.*`
