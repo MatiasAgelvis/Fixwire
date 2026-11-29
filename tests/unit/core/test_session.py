@@ -18,7 +18,7 @@ from fixwire.core.session import (
     SessionRoleError,
     SessionStatus,
 )
-from fixwire.core.tags import MsgType
+from fixwire.core.tags import MsgType, Tags
 from fixwire.core.time import utc_now
 
 
@@ -1231,11 +1231,12 @@ class TestFIXSessionSequenceResetSemantics:
 
     @pytest.mark.asyncio
     async def test_malformed_reset_is_ignored_by_a_lenient_parser(self):
-        """A SequenceReset without tag 36 must not zero the baseline.
+        """A SequenceReset with an unusable NewSeqNo must not zero the baseline.
 
         Strict parsing rejects this message outright; a lenient parser
-        delivers it, and the handler has to cope with NewSeqNo defaulting
-        to 0.
+        delivers it. The tag is present (so required-tag validation passes)
+        but its value is not an integer, and the handler has to cope with
+        NewSeqNo defaulting to 0.
         """
         # Arrange
         session = FIXSession(
@@ -1252,6 +1253,7 @@ class TestFIXSessionSequenceResetSemantics:
         msg.sender = "SERVER"
         msg.target = "CLIENT"
         msg.sequence = 1
+        msg.set(Tags.NEW_SEQ_NO, "not-a-number")
 
         # Act
         await session.receive(msg.serialize())

@@ -1,0 +1,213 @@
+"""Inbound messages must carry the fields their type requires.
+
+A message that parses but lacks a required field is a message error, not a
+session error: its MsgSeqNum is still valid, so the engine answers with a
+Reject (3) and keeps the session open.
+
+Validation here covers **session-level** messages. Application schemas are
+the API layer's job: their requirements are conditional (OrderQty depends on
+OrdType, for example) and a static list cannot express them.
+"""
+
+import pytest
+
+from fixwire.core.factory import FIXMessageFactory
+from fixwire.core.message import FIXMessage
+from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.tags import MsgType, Tags
+
+
+def _logged_on(**overrides) -> FIXSession:
+    config = SessionConfig(
+        sender_comp_id="CLIENT", target_comp_id="SERVER", **overrides
+    )
+    session = FIXSession(config)
+    session.status = SessionStatus.LOGGED_ON
+    return session
+
+
+def _message(
+    msg_type: str, seq: int = 1, tags: dict[int, str] | None = None
+) -> FIXMessage:
+    """A message with valid header tags and only the body tags given."""
+    msg = FIXMessage()
+    msg.msg_type = msg_type
+    msg.sender = "SERVER"
+    msg.target = "CLIENT"
+    msg.sequence = seq
+    for tag, value in (tags or {}).items():
+        msg.set(tag, value)
+    return msg
+
+
+def _drain(session: FIXSession) -> list[FIXMessage]:
+    messages: list[FIXMessage] = []
+    while not session._send_queue.empty():
+        messages.append(session._send_queue.get_nowait())
+    return messages
+
+
+class TestRequiredTags:
+    """A missing required field is answered with a Reject, not a Logout."""
+
+    @pytest.mark.asyncio
+    async def test_missing_required_tag_is_rejected(self):
+        """TestRequest without TestReqID (112) is rejected and not dispatched."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(_message(MsgType.TEST_REQUEST).serialize())
+
+        # Assert
+        assert received == []
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.sender == "CLIENT"
+        assert reject.target == "SERVER"
+        assert reject.get(Tags.REF_SEQ_NUM) == "1"
+        assert reject.get(Tags.REF_TAG_ID) == "112"
+        assert reject.get(Tags.REF_MSG_TYPE) == MsgType.TEST_REQUEST
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "1"
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_logon_missing_a_required_tag_is_rejected(self):
+        """An acceptor answers a malformed Logon addressed to the sender."""
+        # Arrange: the peer identity is not known yet
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="UNKNOWN")
+        )
+        logon = FIXMessage()
+        logon.msg_type = MsgType.LOGON
+        logon.sender = "CLIENT"
+        logon.target = "SERVER"
+        logon.sequence = 1
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.target == "CLIENT"
+        assert reject.get(Tags.REF_TAG_ID) == "98"
+        assert session.status == SessionStatus.DISCONNECTED
+
+    @pytest.mark.asyncio
+    async def test_sequence_reset_without_new_seq_no_is_rejected(self):
+        """SequenceReset without NewSeqNo (36) is rejected."""
+        # Arrange
+        session = _logged_on()
+
+        # Act
+        await session.receive(_message(MsgType.SEQUENCE_RESET).serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.get(Tags.REF_TAG_ID) == "36"
+
+    @pytest.mark.asyncio
+    async def test_reject_without_optional_fields_is_still_valid(self):
+        """RefTagID and RefMsgType are optional on an inbound Reject (3)."""
+        # Arrange
+        session = _logged_on()
+        reject = FIXMessageFactory.create_reject(
+            "SERVER", "CLIENT", seq=1, ref_seq_num=1, session_reject_reason=5
+        )
+
+        # Act
+        await session.receive(reject.serialize())
+
+        # Assert: nothing is bounced back
+        assert _drain(session) == []
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_a_reject_is_never_itself_rejected(self):
+        """Two engines bouncing Rejects at each other would never stop."""
+        # Arrange: a Reject missing even its required RefSeqNum (45)
+        session = _logged_on()
+        reject = _message(MsgType.REJECT)
+
+        # Act
+        await session.receive(reject.serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_sequence_reset_without_gap_fill_flag_is_valid(self):
+        """GapFillFlag (123) is optional; its absence means a true reset."""
+        # Arrange
+        session = _logged_on()
+        reset = _message(
+            MsgType.SEQUENCE_RESET, tags={int(Tags.NEW_SEQ_NO): "5"}
+        )
+
+        # Act
+        await session.receive(reset.serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.get_next_expected_seq_num() == 5
+
+    @pytest.mark.asyncio
+    async def test_application_messages_are_left_to_the_api_layer(self):
+        """An application message is dispatched even with no body fields.
+
+        NewOrderSingle has entries in REQUIRED_TAGS, but the session layer
+        does not enforce them: that schema belongs to the API layer.
+        """
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(_message(MsgType.NEW_ORDER_SINGLE).serialize())
+
+        # Assert
+        assert len(received) == 1
+        assert _drain(session) == []
+
+
+class TestSessionContinues:
+    """Rejecting one message must not damage the session."""
+
+    @pytest.mark.asyncio
+    async def test_rejected_message_still_advances_the_incoming_sequence(self):
+        """The peer's number was valid; only the message was defective."""
+        # Arrange
+        session = _logged_on()
+
+        # Act: the invalid message, then the next one in order
+        await session.receive(
+            _message(MsgType.TEST_REQUEST, seq=1).serialize()
+        )
+        await session.receive(_message(MsgType.HEARTBEAT, seq=2).serialize())
+
+        # Assert
+        assert session.get_next_expected_seq_num() == 3
+        assert [msg.msg_type for msg in _drain(session)] == [MsgType.REJECT]
+
+    @pytest.mark.asyncio
+    async def test_valid_message_is_not_rejected(self):
+        """A fully populated TestRequest still gets its Heartbeat."""
+        # Arrange
+        session = _logged_on()
+        request = _message(
+            MsgType.TEST_REQUEST, tags={int(Tags.TEST_REQ_ID): "REQ-1"}
+        )
+
+        # Act
+        await session.receive(request.serialize())
+
+        # Assert
+        [response] = _drain(session)
+        assert response.msg_type == MsgType.HEARTBEAT
+        assert response.get(Tags.TEST_REQ_ID) == "REQ-1"
