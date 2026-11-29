@@ -97,6 +97,9 @@ class SessionConfig:
     """FIX Session Configuration."""
     sender_comp_id: str
     target_comp_id: str
+    # Which side of the handshake this session plays. The default keeps the
+    # initiating behaviour for existing callers; a server is an acceptor.
+    role: SessionRole = SessionRole.INITIATOR
     heartbeat_interval: int = 30
     logon_timeout: int = 10
     logout_timeout: int = 10
@@ -797,7 +800,17 @@ class FIXSession:
         Sequence numbers are preserved across a reconnect unless
         ``config.reset_seq_num`` is set. FIX requires continuity: wiping
         the counters would make the peer see a false gap.
+
+        Raises:
+            SessionRoleError: This session is an acceptor. Only the
+                initiator opens a session; the acceptor answers the peer.
         """
+        if self.config.role is not SessionRole.INITIATOR:
+            raise SessionRoleError(
+                "an acceptor cannot initiate a Logon; wait for the peer's "
+                "(FIXSessionRunner.accept)"
+            )
+
         self.status = SessionStatus.CONNECTING
         # A new connection is a new byte stream: discard anything left in
         # the parser by a stream that died mid-message.
