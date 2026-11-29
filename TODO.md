@@ -78,6 +78,24 @@ Logout paths. Covered by `TestFIXSessionRunnerTeardown` in
 heartbeat task alongside `check_peer_liveness()`. Covered by
 `TestFIXSessionHeartbeatSend` and `test_heartbeat_loop_sends_idle_heartbeat`.
 
+## M5 follow-ups
+
+### [ ] Time-bounded outbox pruning (deliberately deferred)
+
+Retention is bounded by message count (`Outbox.max_messages`) but not by
+age. A journal can hold a full trading day's traffic even after every peer
+has acknowledged it.
+
+Two storage options, needing a decision:
+
+- Derive the timestamp from tag 52 inside the stored bytes. No format
+  change, but it couples pruning to the payload.
+- Add a timestamp field to each journal record. Cleaner, but it is a
+  format change and needs a migration for existing journals.
+
+Prune either on append or on a timer, and expose the retention window in
+`SessionConfig` next to the outbox bound.
+
 ## Session API Guards
 
 ### [x] Refuse application messages when not logged on
