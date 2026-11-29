@@ -10,7 +10,12 @@ import asyncio
 import pytest
 
 from fixwire.core.factory import FIXMessageFactory
-from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.session import (
+    FIXSession,
+    SessionConfig,
+    SessionRole,
+    SessionStatus,
+)
 from fixwire.runner import FIXSessionRunner
 from fixwire.server import FIXServer, ServerConfig
 from fixwire.transport import InMemoryTransport
@@ -91,6 +96,23 @@ class TestFIXServerAccept:
         # Assert
         assert server.session_count == 1
         assert server.sessions()[0].session.config.sender_comp_id == "SERVER"
+
+        # Cleanup
+        await server.stop()
+        await asyncio.wait_for(task, timeout=1.0)
+
+    @pytest.mark.asyncio
+    async def test_served_session_is_an_acceptor(self, server, transport):
+        """The server owns the acceptor role, whatever the factory says."""
+        # Arrange
+        transport.feed(_peer_logon())
+
+        # Act
+        task = asyncio.create_task(server.serve_connection(transport))
+        await _wait_until(lambda: server.session_count == 1)
+
+        # Assert
+        assert server.sessions()[0].session.config.role is SessionRole.ACCEPTOR
 
         # Cleanup
         await server.stop()

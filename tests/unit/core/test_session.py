@@ -14,6 +14,8 @@ from fixwire.core.session import (
     SessionConfig,
     SessionNotLoggedOnError,
     SessionQueueFullError,
+    SessionRole,
+    SessionRoleError,
     SessionStatus,
 )
 from fixwire.core.tags import MsgType
@@ -61,6 +63,53 @@ class TestFIXSessionCreation:
 
         # Assert
         assert config.callback_queue_size == 10_000
+
+
+class TestFIXSessionRole:
+    """The role decides whether a session may initiate the Logon.
+
+    Both roles run the same state machine, but only an initiator opens a
+    session. An acceptor must wait for the peer's Logon and answer it; if it
+    sent its own, the two Logons would race.
+    """
+
+    def test_default_role_is_initiator(self):
+        """A bare config keeps the initiating behaviour."""
+        # Arrange & Act
+        config = SessionConfig(sender_comp_id="CLIENT", target_comp_id="SERVER")
+
+        # Assert
+        assert config.role is SessionRole.INITIATOR
+
+    @pytest.mark.asyncio
+    async def test_initiator_connect_queues_a_logon(self, session):
+        """The initiator role may open the session."""
+        # Act
+        await session.connect()
+
+        # Assert
+        assert session.status == SessionStatus.WAITING_LOGON
+        assert session._send_queue.get_nowait()[35] == MsgType.LOGON
+
+    @pytest.mark.asyncio
+    async def test_acceptor_cannot_initiate_a_logon(self):
+        """An acceptor sending its own Logon would race the peer's."""
+        # Arrange
+        config = SessionConfig(
+            sender_comp_id="SERVER",
+            target_comp_id="CLIENT",
+            role=SessionRole.ACCEPTOR,
+        )
+        session = FIXSession(config)
+
+        # Act & Assert
+        with pytest.raises(SessionRoleError):
+            await session.connect()
+
+        # No side effects: still down, nothing queued, no number consumed
+        assert session.status == SessionStatus.DISCONNECTED
+        assert session.pending_send_count() == 0
+        assert session.get_next_send_seq_num() == 1
 
 
 class TestFIXSessionPurity:

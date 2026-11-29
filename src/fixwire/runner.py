@@ -16,7 +16,12 @@ from typing import TypeVar
 import structlog
 
 from fixwire.core.message import FIXMessage
-from fixwire.core.session import FIXSession, SessionStatus
+from fixwire.core.session import (
+    FIXSession,
+    SessionRole,
+    SessionRoleError,
+    SessionStatus,
+)
 from fixwire.transport import Transport
 
 logger = structlog.get_logger()
@@ -82,7 +87,8 @@ class FIXSessionRunner:
 
     Usage:
         runner = FIXSessionRunner(session, transport)
-        await runner.connect()
+        await runner.connect()      # initiator opens the session
+        # or: await runner.accept()  # acceptor waits for the peer's Logon
         await runner.disconnect()
     """
 
@@ -122,6 +128,7 @@ class FIXSessionRunner:
             TimeoutError: The peer did not complete the logon handshake
                 within ``session.config.logon_timeout``.
         """
+        self._require_role(SessionRole.INITIATOR, "connect()")
         if self._writer_task is not None:
             return
 
@@ -152,6 +159,7 @@ class FIXSessionRunner:
         rejected (e.g. duplicate session) and ``TimeoutError`` if none
         arrives within ``logon_timeout``.
         """
+        self._require_role(SessionRole.ACCEPTOR, "accept()")
         if self._writer_task is not None:
             return
         await self.start()
@@ -164,6 +172,15 @@ class FIXSessionRunner:
             await self.stop()
             raise
         self._logged_on = True
+
+    def _require_role(self, expected: SessionRole, method: str) -> None:
+        """Refuse a lifecycle call made by the other side of the session."""
+        role = self._session.config.role
+        if role is not expected:
+            raise SessionRoleError(
+                f"{method} requires the {expected.value} role; "
+                f"this session is {role.value}"
+            )
 
     async def _wait_for_accept(self) -> None:
         """Wait for an inbound Logon to establish the session."""

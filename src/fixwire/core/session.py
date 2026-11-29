@@ -35,6 +35,17 @@ class SessionStatus(StrEnum):
     ERROR = "error"
 
 
+class SessionRole(StrEnum):
+    """Which side of the FIX handshake a session plays.
+
+    Both roles use the same state machine. The difference is who opens the
+    session: the initiator sends a Logon, the acceptor waits for one and
+    answers it.
+    """
+    INITIATOR = "initiator"
+    ACCEPTOR = "acceptor"
+
+
 class SessionNotLoggedOnError(RuntimeError):
     """An application message was queued while the session is not logged on.
 
@@ -52,6 +63,14 @@ class SessionQueueFullError(RuntimeError):
     and heartbeat tasks, so waiting would let an application backlog starve
     protocol traffic. The transport is not draining, which means the
     session cannot keep its half of the wire.
+    """
+
+
+class SessionRoleError(RuntimeError):
+    """A lifecycle method was called by the wrong side of the session.
+
+    The two roles share one state machine, but only the initiator may open
+    a session. An acceptor that sent its own Logon would race the peer's.
     """
 
 
@@ -78,6 +97,9 @@ class SessionConfig:
     """FIX Session Configuration."""
     sender_comp_id: str
     target_comp_id: str
+    # Which side of the handshake this session plays. The default keeps the
+    # initiating behaviour for existing callers; a server is an acceptor.
+    role: SessionRole = SessionRole.INITIATOR
     heartbeat_interval: int = 30
     logon_timeout: int = 10
     logout_timeout: int = 10
@@ -778,7 +800,17 @@ class FIXSession:
         Sequence numbers are preserved across a reconnect unless
         ``config.reset_seq_num`` is set. FIX requires continuity: wiping
         the counters would make the peer see a false gap.
+
+        Raises:
+            SessionRoleError: This session is an acceptor. Only the
+                initiator opens a session; the acceptor answers the peer.
         """
+        if self.config.role is not SessionRole.INITIATOR:
+            raise SessionRoleError(
+                "an acceptor cannot initiate a Logon; wait for the peer's "
+                "(FIXSessionRunner.accept)"
+            )
+
         self.status = SessionStatus.CONNECTING
         # A new connection is a new byte stream: discard anything left in
         # the parser by a stream that died mid-message.

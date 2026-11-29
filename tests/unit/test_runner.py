@@ -7,7 +7,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from fixwire.core.factory import FIXMessageFactory
-from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.session import (
+    FIXSession,
+    SessionConfig,
+    SessionRole,
+    SessionRoleError,
+    SessionStatus,
+)
 from fixwire.core.tags import MsgType
 from fixwire.core.time import utc_now
 from fixwire.runner import FIXSessionRunner, QueuedMessagesError, ReconnectError
@@ -31,6 +37,18 @@ def transport() -> InMemoryTransport:
 def engine(session: FIXSession, transport: InMemoryTransport) -> FIXSessionRunner:
     """Create an engine over the in-memory transport."""
     return FIXSessionRunner(session, transport)
+
+
+class _ConnectSpy(InMemoryTransport):
+    """Records transport.connect() calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.connect_count = 0
+
+    async def connect(self) -> None:
+        self.connect_count += 1
+        await super().connect()
 
 
 class TestFIXSessionRunnerCreation:
@@ -75,6 +93,45 @@ class TestFIXSessionRunnerCreation:
 
         # Assert
         assert engine.is_connected is True
+
+
+class TestFIXSessionRunnerRole:
+    """Each role has one lifecycle entry point."""
+
+    @pytest.mark.asyncio
+    async def test_connect_refuses_an_acceptor_before_opening_the_wire(self):
+        """A server must not open an outbound session."""
+        # Arrange
+        config = SessionConfig(
+            sender_comp_id="SERVER",
+            target_comp_id="CLIENT",
+            role=SessionRole.ACCEPTOR,
+        )
+        transport = _ConnectSpy()
+        engine = FIXSessionRunner(FIXSession(config), transport)
+
+        # Act & Assert
+        with pytest.raises(SessionRoleError):
+            await engine.connect()
+
+        assert transport.connect_count == 0
+        assert engine._writer_task is None
+        assert engine.session.pending_send_count() == 0
+
+    @pytest.mark.asyncio
+    async def test_accept_refuses_an_initiator_before_spawning_tasks(self):
+        """A client must not wait for a Logon it is supposed to send."""
+        # Arrange
+        config = SessionConfig(sender_comp_id="CLIENT", target_comp_id="SERVER")
+        engine = FIXSessionRunner(FIXSession(config), InMemoryTransport())
+
+        # Act & Assert
+        with pytest.raises(SessionRoleError):
+            await engine.accept()
+
+        assert engine._writer_task is None
+        assert engine._reader_task is None
+        assert engine.session.status == SessionStatus.DISCONNECTED
 
 
 class TestFIXSessionRunnerDisconnect:
