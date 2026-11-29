@@ -18,7 +18,7 @@ import socket
 import pytest
 
 from fixwire.core.factory import FIXMessageFactory
-from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.session import FIXSession, SessionConfig, SessionRole, SessionStatus
 from fixwire.runner import FIXSessionRunner
 from fixwire.transport.websocket import (
     WebSocketServer,
@@ -69,17 +69,18 @@ async def test_two_runners_exchange_logon_heartbeat_logout_over_websocket(
     async def handle_connection(ws):
         adapter = WebSocketTransportAdapter(ws)
         server_config = SessionConfig(
-            sender_comp_id="SERVER", target_comp_id="CLIENT"
+            sender_comp_id="SERVER",
+            target_comp_id="CLIENT",
+            role=SessionRole.ACCEPTOR,
         )
         server_session = FIXSession(server_config)
         server_runner = FIXSessionRunner(server_session, adapter)
         server_runner_holder["runner"] = server_runner
 
         try:
-            # Drive the server-side handshake. The client's Logon is
-            # already in flight; this returns when the server reaches
-            # LOGGED_ON.
-            await server_runner.connect()
+            # Wait for the client's Logon and answer it. The acceptor does
+            # not open the session itself.
+            await server_runner.accept()
             server_logged_on.set()
 
             # Park until the test signals shutdown.
