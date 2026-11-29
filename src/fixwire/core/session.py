@@ -403,6 +403,14 @@ class FIXSession:
                     msg_type=msg_type,
                     seq=msg.sequence)
 
+        # The CompID pair is the session identity. Check it before the
+        # sequence, because a misaddressed message must not consume a
+        # number from this session.
+        comp_problem = self._comp_id_problem(msg)
+        if comp_problem is not None:
+            await self._reject_comp_id(msg, comp_problem)
+            return
+
         # Verify the incoming sequence before anything else sees the message.
         if not await self._check_incoming_sequence(msg):
             return
@@ -458,12 +466,67 @@ class FIXSession:
                 return tag
         return None
 
+    def _comp_id_problem(self, msg: FIXMessage) -> int | None:
+        """Return the CompID tag that does not match this session, if any.
+
+        TargetCompID must always be us. SenderCompID is checked once the
+        peer identity is known; an acceptor learns it from the first Logon,
+        so before that any sender is normal.
+        """
+        if msg.target != self.config.sender_comp_id:
+            return Tags.TARGET_COMP_ID
+        if (
+            self.status != SessionStatus.DISCONNECTED
+            and msg.sender != self.config.target_comp_id
+        ):
+            return Tags.SENDER_COMP_ID
+        return None
+
+    async def _reject_comp_id(self, msg: FIXMessage, tag: int) -> None:
+        """Answer a message whose CompIDs do not belong to this session.
+
+        Before logon the peer's identity is unknown, so a misaddressed
+        message is dropped rather than answered. A Reject is never answered
+        with another Reject.
+        """
+        logger.warning("session.comp_id_mismatch",
+                       ref_seq=msg.sequence,
+                       ref_tag=tag,
+                       msg_type=msg.msg_type,
+                       msg_sender=msg.sender,
+                       msg_target=msg.target)
+        if self.status == SessionStatus.DISCONNECTED:
+            return
+        if msg.msg_type == MsgType.REJECT:
+            return
+        await self._send_reject(
+            msg,
+            tag,
+            SessionRejectReason.COMPID_PROBLEM,
+            f"CompID problem: tag {tag}",
+        )
+
     async def _reject_missing_tag(self, msg: FIXMessage, tag: int) -> None:
         """Tell the peer which required tag its message lacked.
 
         The message is not dispatched and the incoming sequence is not
         rewound: the peer sent the right number with the wrong content.
         """
+        await self._send_reject(
+            msg,
+            tag,
+            SessionRejectReason.REQUIRED_TAG_MISSING,
+            f"Required tag missing: {tag}",
+        )
+
+    async def _send_reject(
+        self,
+        msg: FIXMessage,
+        tag: int,
+        reason: SessionRejectReason,
+        text: str,
+    ) -> None:
+        """Queue a Reject naming the offending tag and reason."""
         if self.status in (
             SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
         ) and msg.sender:
@@ -475,6 +538,7 @@ class FIXSession:
                        ref_seq=msg.sequence,
                        ref_tag=tag,
                        msg_type=msg.msg_type,
+                       reason=int(reason),
                        sender=self.config.sender_comp_id,
                        target=self.config.target_comp_id)
 
@@ -485,8 +549,8 @@ class FIXSession:
             ref_seq_num=msg.sequence,
             ref_tag_id=tag,
             ref_msg_type=msg.msg_type,
-            session_reject_reason=SessionRejectReason.REQUIRED_TAG_MISSING,
-            text=f"Required tag missing: {tag}",
+            session_reject_reason=reason,
+            text=text,
         )
         await self.send(reject)
 
