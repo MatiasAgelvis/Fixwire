@@ -27,13 +27,17 @@ def _logged_on(**overrides) -> FIXSession:
 
 
 def _message(
-    msg_type: str, seq: int = 1, tags: dict[int, str] | None = None
+    msg_type: str,
+    seq: int = 1,
+    tags: dict[int, str] | None = None,
+    sender: str = "SERVER",
+    target: str = "CLIENT",
 ) -> FIXMessage:
     """A message with valid header tags and only the body tags given."""
     msg = FIXMessage()
     msg.msg_type = msg_type
-    msg.sender = "SERVER"
-    msg.target = "CLIENT"
+    msg.sender = sender
+    msg.target = target
     msg.sequence = seq
     for tag, value in (tags or {}).items():
         msg.set(tag, value)
@@ -174,6 +178,118 @@ class TestRequiredTags:
         # Assert
         assert len(received) == 1
         assert _drain(session) == []
+
+
+def _waiting_logon(**overrides) -> FIXSession:
+    """A client that has sent its Logon and awaits the answer."""
+    config = SessionConfig(
+        sender_comp_id="CLIENT", target_comp_id="SERVER", **overrides
+    )
+    session = FIXSession(config)
+    session.status = SessionStatus.WAITING_LOGON
+    return session
+
+
+class TestCompIDs:
+    """The CompID pair is the session identity; a mismatch is not ours."""
+
+    @pytest.mark.asyncio
+    async def test_message_for_another_target_is_rejected(self):
+        """A message addressed to another firm is not processed."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = _message(MsgType.HEARTBEAT, target="OTHER_FIRM")
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert received == []
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.get(Tags.REF_TAG_ID) == str(Tags.TARGET_COMP_ID)
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "9"
+        assert session.get_next_expected_seq_num() == 1
+
+    @pytest.mark.asyncio
+    async def test_message_from_an_unexpected_sender_is_rejected(self):
+        """A message claiming another sender on our connection is refused."""
+        # Arrange
+        session = _logged_on()
+        msg = _message(MsgType.HEARTBEAT, sender="IMPOSTOR")
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(Tags.SENDER_COMP_ID)
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "9"
+        assert session.get_next_expected_seq_num() == 1
+
+    @pytest.mark.asyncio
+    async def test_misaddressed_logon_before_logon_is_dropped(self):
+        """An acceptor does not answer a stranger before it knows the peer."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="UNKNOWN")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "OTHER_FIRM", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.status == SessionStatus.DISCONNECTED
+        assert session.get_next_expected_seq_num() == 1
+
+    @pytest.mark.asyncio
+    async def test_logon_response_from_an_unexpected_sender_is_rejected(self):
+        """An initiator only accepts the Logon from the peer it dialled."""
+        # Arrange
+        session = _waiting_logon()
+        logon = FIXMessageFactory.create_logon("IMPOSTOR", "CLIENT", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(Tags.SENDER_COMP_ID)
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "9"
+        assert session.status == SessionStatus.WAITING_LOGON
+
+    @pytest.mark.asyncio
+    async def test_misaddressed_reject_is_not_bounced(self):
+        """A Reject is never answered with another Reject."""
+        # Arrange
+        session = _logged_on()
+        reject = FIXMessageFactory.create_reject(
+            "SERVER", "OTHER_FIRM", seq=1, ref_seq_num=1
+        )
+
+        # Act
+        await session.receive(reject.serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_matching_comp_ids_are_processed(self):
+        """The normal case is not disturbed."""
+        # Arrange
+        session = _logged_on()
+
+        # Act
+        await session.receive(_message(MsgType.HEARTBEAT).serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.get_next_expected_seq_num() == 2
 
 
 class TestSessionContinues:
