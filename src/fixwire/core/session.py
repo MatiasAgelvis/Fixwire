@@ -35,6 +35,17 @@ class SessionStatus(StrEnum):
     ERROR = "error"
 
 
+class SessionRole(StrEnum):
+    """Which side of the FIX handshake a session plays.
+
+    Both roles use the same state machine. The difference is who opens the
+    session: the initiator sends a Logon, the acceptor waits for one and
+    answers it.
+    """
+    INITIATOR = "initiator"
+    ACCEPTOR = "acceptor"
+
+
 class SessionNotLoggedOnError(RuntimeError):
     """An application message was queued while the session is not logged on.
 
@@ -52,6 +63,14 @@ class SessionQueueFullError(RuntimeError):
     and heartbeat tasks, so waiting would let an application backlog starve
     protocol traffic. The transport is not draining, which means the
     session cannot keep its half of the wire.
+    """
+
+
+class SessionRoleError(RuntimeError):
+    """A lifecycle method was called by the wrong side of the session.
+
+    The two roles share one state machine, but only the initiator may open
+    a session. An acceptor that sent its own Logon would race the peer's.
     """
 
 
