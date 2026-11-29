@@ -26,12 +26,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import structlog
 
 from fixwire.core.message import FIXMessage
-from fixwire.core.session import FIXSession, SessionConfig
+from fixwire.core.session import FIXSession, SessionConfig, SessionRole
 from fixwire.runner import FIXSessionRunner
 from fixwire.transport import Transport
 
@@ -109,7 +109,7 @@ the transport is closed instead.
             await transport.close()
             return
 
-        engine = FIXSessionRunner(FIXSession(self._config_factory()), transport)
+        engine = FIXSessionRunner(FIXSession(self._session_config()), transport)
         engine.session.on_logon_request(lambda msg: self._admit(msg, engine))
         self._engines.add(engine)
         try:
@@ -124,6 +124,15 @@ the transport is closed instead.
             await engine.disconnect()
             self._engines.discard(engine)
             self._release(engine)
+
+    def _session_config(self) -> SessionConfig:
+        """Build the per-connection config, stamped with the acceptor role.
+
+        The server is the acceptor by definition: the peer opens the
+        session. Overriding the role here keeps the factory focused on
+        IDs and tuning, and makes a stray initiator config harmless.
+        """
+        return replace(self._config_factory(), role=SessionRole.ACCEPTOR)
 
     def _admit(self, msg: FIXMessage, engine: FIXSessionRunner) -> bool:
         """Admission policy: one live session per identity.
