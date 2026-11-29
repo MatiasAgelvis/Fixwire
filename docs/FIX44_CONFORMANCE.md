@@ -45,15 +45,15 @@ behaviour changes, the row and its test change in the same commit.
 | Area | Rows | Covered | Partial | Missing |
 |---|---:|---:|---:|---:|
 | Framing and checksum | 10 | 7 | 1 | 2 |
-| Header and required fields | 4 | 1 | 1 | 2 |
-| Logon and session establishment | 8 | 3 | 3 | 2 |
+| Header and required fields | 4 | 2 | 1 | 1 |
+| Logon and session establishment | 8 | 4 | 2 | 2 |
 | Heartbeat and TestRequest | 6 | 5 | 0 | 1 |
 | Logout | 4 | 4 | 0 | 0 |
 | Sequence numbers | 8 | 8 | 0 | 0 |
 | Resend and GapFill | 11 | 9 | 0 | 2 |
 | Roles | 3 | 3 | 0 | 0 |
-| Reject | 2 | 0 | 1 | 1 |
-| **Total** | **56** | **40** | **6** | **10** |
+| Reject | 2 | 0 | 2 | 0 |
+| **Total** | **56** | **42** | **6** | **8** |
 
 ---
 
@@ -77,9 +77,9 @@ behaviour changes, the row and its test change in the same commit.
 | ID | Requirement | Status | Test |
 |---|---|---|---|
 | H-01 | Every message carries 35, 49, 56, 34, 52 and a 10 checksum | Covered | `core/test_parser.py::TestFIXParserStrictMode::test_strict_mode_rejects_message_without_msg_type` exercises the strict validator that checks the whole header set. |
-| H-02 | Message-specific required fields are enforced (`REQUIRED_TAGS`) | Missing | `REQUIRED_TAGS` in `core/tags.py` is defined but never consulted. A Logon without EncryptMethod/HeartBtInt or an order without Symbol parses and dispatches. |
+| H-02 | Message-specific required fields are enforced (`REQUIRED_TAGS`) | Partial | `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` proves session-level messages. Application schemas are conditional and belong to the API layer. |
 | H-03 | Inbound CompIDs match the configured session | Missing | The session never compares tag 49/56 to its own config. A message addressed to another firm is accepted. |
-| H-04 | Reject (3) carries RefSeqNum, RefTagID, RefMsgType, SessionRejectReason | Partial | `core/test_factory.py::TestFIXMessageFactorySessionMessages::test_create_reject_with_details` proves construction; no inbound validation or engine-generated Reject exists. |
+| H-04 | Reject (3) carries RefSeqNum, RefTagID, RefMsgType, SessionRejectReason | Covered | `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` asserts all four fields on an engine-sent Reject. |
 
 ## 3. Logon and session establishment
 
@@ -87,7 +87,7 @@ behaviour changes, the row and its test change in the same commit.
 |---|---|---|---|
 | L-01 | The initiator sends a Logon; the acceptor answers it | Covered | `core/test_session.py::TestFIXSessionLogonBaseline::test_initiator_logon_sets_baseline`, `core/test_session.py::TestFIXSessionLogonBaseline::test_acceptor_logon_sets_baseline`, `integration/test_runner_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_websocket` |
 | L-02 | The acceptor learns the peer's identity from the Logon | Covered | `core/test_session.py::TestFIXSessionLogonAdmission::test_rejection_logout_targets_the_peer` |
-| L-03 | Logon carries EncryptMethod (98) and HeartBtInt (108) | Partial | Outbound is proven by `core/test_factory.py::TestFIXMessageFactorySessionMessages::test_create_logon`; inbound presence is not validated (see H-02). |
+| L-03 | Logon carries EncryptMethod (98) and HeartBtInt (108) | Covered | `core/test_factory.py::TestFIXMessageFactorySessionMessages::test_create_logon` (outbound), `core/test_inbound_validation.py::TestRequiredTags::test_logon_missing_a_required_tag_is_rejected` (inbound) |
 | L-04 | EncryptMethod is 0 (none) | Missing | Any inbound value is accepted. |
 | L-05 | ResetSeqNumFlag (141=Y) resets counters on both sides | Partial | Outbound reset is proven by `core/test_session.py::TestFIXSessionSequenceNumbers::test_connect_resets_sequence_numbers_when_configured` and `core/test_sequence_persistence.py::TestSequencePersistence::test_reset_seq_num_ignores_persisted_numbers`. An inbound Logon with 141=Y is ignored. |
 | L-06 | No application traffic before the session is established | Partial | Outbound is refused by `core/test_session.py::TestFIXSessionSendGuard::test_rejects_application_message_when_disconnected`. Inbound application messages arriving before Logon are still dispatched to callbacks. |
@@ -156,7 +156,7 @@ behaviour changes, the row and its test change in the same commit.
 | ID | Requirement | Status | Test |
 |---|---|---|---|
 | J-01 | A received Reject is logged without leaking its free text; the session survives | Partial | `core/test_redaction.py::TestRejectTextIsNotLogged::test_reject_text_is_omitted` proves logging and redaction. Session survival after a Reject is not asserted. |
-| J-02 | The engine sends a Reject for session-level errors it can name | Missing | Errors currently either terminate via Logout or are ignored; nothing builds a Reject at runtime. |
+| J-02 | The engine sends a Reject for session-level errors it can name | Partial | `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` proves RequiredTagMissing. CompID, value, and format errors still terminate or pass silently. |
 
 ---
 
@@ -165,41 +165,43 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Message-specific required tags (H-02).** Validate an inbound message
-   against `REQUIRED_TAGS` after parsing; name the offending tag. This is the
-   largest gap and the one a strict counterparty notices first.
-   - Tests: `test_rejects_logon_without_encrypt_method`,
-     `test_rejects_order_without_symbol`, `test_reject_names_the_missing_tag`.
-2. **BodyLength verification (F-03).** Compare tag 9 with the byte span it
+1. **BodyLength verification (F-03).** Compare tag 9 with the byte span it
    declares; a mismatch must not desynchronise the stream.
    - Test: `test_body_length_mismatch_is_rejected`.
-3. **CompID validation (H-03).** Reject a message whose TargetCompID is not
+2. **CompID validation (H-03).** Reject a message whose TargetCompID is not
    us, or whose SenderCompID is not our peer.
    - Tests: `test_rejects_message_for_another_target`,
      `test_rejects_unexpected_sender`.
-4. **Duplicate Logon on a live connection (L-07).** Answer a second Logon with
+3. **Duplicate Logon on a live connection (L-07).** Answer a second Logon with
    a Logout naming the reason, as the user's 4.2 experience expects.
    - Test: `test_second_logon_on_a_live_session_is_rejected`.
-5. **Standard header order (F-09).** Emit 52 (and 43/122 on replays) in the
+4. **Standard header order (F-09).** Emit 52 (and 43/122 on replays) in the
    header position, before body tags. Affects every outbound message.
    - Test: `test_serialized_header_fields_are_in_spec_order`.
-6. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
+5. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
    Logon (and a Logout) until the session is established.
    - Test: `test_application_message_before_logon_is_not_dispatched`.
-7. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
+6. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
    counters when the peer's Logon carries 141=Y.
    - Test: `test_inbound_logon_with_reset_flag_resets_both_counters`.
-8. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
+7. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
    HeartBtInt=0 as "no heartbeats".
    - Tests: `test_rejects_nonzero_encrypt_method`,
      `test_zero_heartbeat_interval_disables_the_timer`.
-9. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
+8. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
    whose 122 is later than its 52; define 97 and document its semantics.
    - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
      `test_poss_resend_is_defined`.
-10. **Engine-generated Rejects (J-02).** Send a Reject (3) rather than a Logout
-    for recoverable session errors.
-    - Test: `test_malformed_message_produces_a_reject`.
+9. **Rejects for the remaining session errors (J-02).** CompID, value, and
+   format errors should produce a Reject with the matching reason code instead
+   of a Logout or silence.
+   - Tests: `test_wrong_target_comp_id_produces_a_reject`,
+     `test_bad_enum_value_produces_a_reject`.
+10. **Application-message required fields (H-02).** Needs conditional rules
+    (OrderQty depends on OrdType, for example), so it belongs with the API
+    layer rather than the session.
+    - Tests: `test_market_order_may_omit_order_qty`,
+      `test_limit_order_requires_order_qty`.
 11. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
     a 4.2 stream; enforce and test the answer.
     - Test: `test_begin_string_version_policy`.
