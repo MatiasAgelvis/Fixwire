@@ -493,6 +493,39 @@ class TestFIXSessionHeartbeatSend:
         assert idle < 1.0
 
 
+class TestFIXSessionHeartbeatDisabled:
+    """HeartBtInt=0 means the peer asked for no heartbeats at all."""
+
+    @pytest.mark.asyncio
+    async def test_zero_interval_disables_peer_liveness(self, session):
+        """A silent peer is not probed when monitoring is off."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        session.config.heartbeat_interval = 0
+        session._state.last_received_time = utc_now() - timedelta(seconds=3600)
+
+        # Act
+        await session.check_peer_liveness()
+
+        # Assert
+        assert session._send_queue.empty()
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_zero_interval_disables_idle_heartbeat(self, session):
+        """No keepalives are emitted either."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        session.config.heartbeat_interval = 0
+        session._state.last_sent_time = utc_now() - timedelta(seconds=3600)
+
+        # Act
+        await session.send_heartbeat_if_idle()
+
+        # Assert
+        assert session._send_queue.empty()
+
+
 class TestFIXSessionSequenceNumbers:
     """Test sequence number management."""
 
@@ -721,6 +754,83 @@ class TestFIXSessionResetSeqNumOnLogon:
 
         # Assert
         assert await outbox.count(("CLIENT", "SERVER")) == 1
+
+
+class TestFIXSessionLogonValues:
+    """Logon field values must be ones this engine can honour."""
+
+    @pytest.mark.asyncio
+    async def test_acceptor_rejects_nonzero_encrypt_method(self):
+        """This engine cannot negotiate FIX-layer encryption."""
+        # Arrange: the peer identity is not learned yet
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="UNKNOWN")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "1")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert "EncryptMethod" in logout.get(Tags.TEXT)
+        assert logout.target == "CLIENT"
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_initiator_rejects_nonzero_encrypt_method_in_the_response(self):
+        """A peer cannot switch encryption on after the fact."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="CLIENT", target_comp_id="SERVER")
+        )
+        session.status = SessionStatus.WAITING_LOGON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "2")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_malformed_encrypt_method_is_rejected(self):
+        """A non-numeric EncryptMethod is not silently read as zero."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "not-a-number")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_zero_encrypt_method_is_accepted(self):
+        """The ordinary handshake still works."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session._send_queue.get_nowait().msg_type == MsgType.LOGON
 
 
 class TestFIXSessionDuplicateLogon:
@@ -1330,6 +1440,16 @@ class TestFIXSessionConfigValidation:
         """Same rule for the callback queue."""
         with pytest.raises(ValueError, match="callback_queue_size"):
             self._config(callback_queue_size=0)
+
+    def test_negative_heartbeat_interval_is_rejected(self):
+        """Zero means disabled; a negative interval is nonsense."""
+        # Act & Assert
+        with pytest.raises(ValueError, match="heartbeat_interval"):
+            SessionConfig(
+                sender_comp_id="CLIENT",
+                target_comp_id="SERVER",
+                heartbeat_interval=-1,
+            )
 
     def test_none_means_unbounded(self):
         """Opting out of the bound is explicit and visible."""

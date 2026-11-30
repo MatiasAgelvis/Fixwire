@@ -46,14 +46,14 @@ behaviour changes, the row and its test change in the same commit.
 |---|---:|---:|---:|---:|
 | Framing and checksum | 10 | 9 | 1 | 0 |
 | Header and required fields | 4 | 3 | 1 | 0 |
-| Logon and session establishment | 8 | 7 | 0 | 1 |
-| Heartbeat and TestRequest | 6 | 5 | 0 | 1 |
+| Logon and session establishment | 8 | 8 | 0 | 0 |
+| Heartbeat and TestRequest | 6 | 6 | 0 | 0 |
 | Logout | 4 | 4 | 0 | 0 |
 | Sequence numbers | 8 | 8 | 0 | 0 |
 | Resend and GapFill | 11 | 9 | 0 | 2 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **48** | **4** | **4** |
+| **Total** | **56** | **50** | **4** | **2** |
 
 ---
 
@@ -88,7 +88,7 @@ behaviour changes, the row and its test change in the same commit.
 | L-01 | The initiator sends a Logon; the acceptor answers it | Covered | `core/test_session.py::TestFIXSessionLogonBaseline::test_initiator_logon_sets_baseline`, `core/test_session.py::TestFIXSessionLogonBaseline::test_acceptor_logon_sets_baseline`, `integration/test_runner_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_websocket` |
 | L-02 | The acceptor learns the peer's identity from the Logon | Covered | `core/test_session.py::TestFIXSessionLogonAdmission::test_rejection_logout_targets_the_peer` |
 | L-03 | Logon carries EncryptMethod (98) and HeartBtInt (108) | Covered | `core/test_factory.py::TestFIXMessageFactorySessionMessages::test_create_logon` (outbound), `core/test_inbound_validation.py::TestRequiredTags::test_logon_missing_a_required_tag_is_rejected` (inbound) |
-| L-04 | EncryptMethod is 0 (none) | Missing | Any inbound value is accepted. |
+| L-04 | EncryptMethod is 0 (none) | Covered | `core/test_session.py::TestFIXSessionLogonValues::test_acceptor_rejects_nonzero_encrypt_method`, `core/test_session.py::TestFIXSessionLogonValues::test_initiator_rejects_nonzero_encrypt_method_in_the_response`, `core/test_session.py::TestFIXSessionLogonValues::test_malformed_encrypt_method_is_rejected`, `core/test_session.py::TestFIXSessionLogonValues::test_zero_encrypt_method_is_accepted` |
 | L-05 | ResetSeqNumFlag (141=Y) resets counters on both sides | Covered | Outbound reset: `core/test_session.py::TestFIXSessionSequenceNumbers::test_connect_resets_sequence_numbers_when_configured`, `core/test_sequence_persistence.py::TestSequencePersistence::test_reset_seq_num_ignores_persisted_numbers`. Inbound reset: `core/test_session.py::TestFIXSessionResetSeqNumOnLogon::test_acceptor_resets_when_the_peer_asks`, `core/test_session.py::TestFIXSessionResetSeqNumOnLogon::test_reset_clears_the_outbox`, `core/test_session.py::TestFIXSessionResetSeqNumOnLogon::test_initiator_reset_clears_the_outbox`. Continuity without the flag: `core/test_session.py::TestFIXSessionResetSeqNumOnLogon::test_acceptor_keeps_persisted_numbers_without_the_flag`. |
 | L-06 | No application traffic before the session is established | Covered | Outbound: `core/test_session.py::TestFIXSessionSendGuard::test_rejects_application_message_when_disconnected`. Inbound: `core/test_inbound_validation.py::TestPreLogonTraffic::test_application_message_before_logon_is_dropped`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_heartbeat_before_logon_is_dropped`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_test_request_before_logon_is_not_answered`. Handshake messages stay allowed: `core/test_inbound_validation.py::TestPreLogonTraffic::test_logout_before_logon_is_processed`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_reject_before_logon_is_allowed`. |
 | L-07 | A second Logon on a live connection is rejected | Covered | `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_queues_a_logout`, `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_does_not_echo_a_logon`, `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_is_not_dispatched` |
@@ -103,7 +103,7 @@ behaviour changes, the row and its test change in the same commit.
 | HB-03 | An unanswered TestRequest terminates the session | Covered | `core/test_session.py::TestFIXSessionHeartbeatDecision::test_sets_error_when_test_request_unanswered`, `core/test_session.py::TestFIXSessionHeartbeatDecision::test_heartbeat_timeout_queues_logout`, `test_runner.py::TestFIXSessionRunnerHeartbeat::test_heartbeat_probes_silent_peer` |
 | HB-04 | The Heartbeat answering a TestRequest echoes TestReqID (112) | Covered | `core/test_session.py::TestFIXSessionMessageHandling::test_test_request_sends_heartbeat_response` |
 | HB-05 | An echoed Heartbeat clears the pending probe | Covered | `core/test_session.py::TestFIXSessionMessageHandling::test_receive_heartbeat_clears_test_request` |
-| HB-06 | HeartBtInt = 0 disables heartbeats | Missing | The interval is used directly, so 0 makes the session probe immediately. |
+| HB-06 | HeartBtInt = 0 disables heartbeats | Covered | `core/test_session.py::TestFIXSessionHeartbeatDisabled::test_zero_interval_disables_peer_liveness`, `core/test_session.py::TestFIXSessionHeartbeatDisabled::test_zero_interval_disables_idle_heartbeat`; negative intervals are rejected by `core/test_session.py::TestFIXSessionConfigValidation::test_negative_heartbeat_interval_is_rejected`. |
 
 ## 5. Logout
 
@@ -165,24 +165,20 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
-   HeartBtInt=0 as "no heartbeats".
-   - Tests: `test_rejects_nonzero_encrypt_method`,
-     `test_zero_heartbeat_interval_disables_the_timer`.
-2. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
+1. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
    whose 122 is later than its 52; define 97 and document its semantics.
    - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
      `test_poss_resend_is_defined`.
-3. **Rejects for value and format errors (J-02).** A bad enum value or an
+2. **Rejects for value and format errors (J-02).** A bad enum value or an
    unparseable number should produce a Reject with the matching reason code
    instead of passing silently.
    - Tests: `test_bad_enum_value_produces_a_reject`,
      `test_unparseable_number_produces_a_reject`.
-4. **Application-message required fields (H-02).** Needs conditional rules
+3. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-5. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+4. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
    a 4.2 stream; enforce and test the answer.
    - Test: `test_begin_string_version_policy`.
