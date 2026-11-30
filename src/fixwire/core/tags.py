@@ -390,6 +390,15 @@ def get_tag_name(tag: int) -> str:
     return TAG_NAMES.get(tag, f"Unknown({tag})")
 
 
+# Standard header fields in the order FIX 4.4 requires, after BeginString (8)
+# and BodyLength (9), which ``serialize()`` writes, and before the CheckSum
+# (10) trailer. A header field is emitted in this order regardless of when it
+# was assigned; body fields keep their insertion order.
+STANDARD_HEADER_ORDER: list[int] = [
+    35, 49, 56, 115, 128, 90, 91, 34, 50, 142, 57, 143, 116, 144, 129, 145,
+    43, 97, 52, 122, 212, 213, 347, 369, 370,
+]
+
 # Common header tags present in every FIX message
 HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]  # MsgType, Sender, Target, SeqNum, SendingTime
 
