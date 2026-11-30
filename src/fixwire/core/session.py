@@ -724,64 +724,90 @@ class FIXSession:
     async def _handle_logon(self, msg: FIXMessage) -> None:
         """Handle Logon message.
 
-        Both roles consume the Logon, so both set the incoming baseline to
-        its MsgSeqNum: the next expected message is ``msg.sequence + 1``.
-        A Logon on an established session is refused instead.
+        Dispatch on role, not on the transient handshake status: an initiator
+        only ever consumes a Logon as the peer's response, so it can never
+        answer one with another Logon.
         """
         encrypt_method = msg.get(Tags.ENCRYPT_METHOD)
         if encrypt_method != "0":
             await self._terminate_unsupported_logon(msg, encrypt_method)
             return
 
+        if self.config.role is SessionRole.INITIATOR:
+            await self._consume_logon_response(msg)
+            return
+
+        if self.status in (
+            SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
+        ):
+            await self._accept_logon(msg)
+            return
+
+        if self.status in (
+            SessionStatus.ERROR, SessionStatus.WAITING_LOGOUT
+        ):
+            return
+
+        # WAITING_LOGON (our response is in flight) or LOGGED_ON.
+        await self._terminate_duplicate_logon(msg)
+
+    async def _consume_logon_response(self, msg: FIXMessage) -> None:
+        """Take a Logon as the answer to the one this initiator sent."""
         if self.status == SessionStatus.LOGGED_ON:
             await self._terminate_duplicate_logon(msg)
             return
+        if self.status in (
+            SessionStatus.ERROR, SessionStatus.WAITING_LOGOUT
+        ):
+            return
 
+        self._state.incoming_seq_num = msg.sequence
+        self.status = SessionStatus.LOGGED_ON
+        self._state.logon_time = utc_now()
+        await self._persist_sequence()
+        logger.info("session.logon_success",
+                    sender=self.config.sender_comp_id,
+                    target=self.config.target_comp_id)
+
+    async def _accept_logon(self, msg: FIXMessage) -> None:
+        """Answer a peer's Logon and establish the session."""
+        # The peer's SenderCompID is our TargetCompID: learn it so responses
+        # (including a rejection Logout) are addressed correctly instead of
+        # to the configured placeholder.
+        self.config.target_comp_id = msg.sender
+        if not await self._admit_logon(msg):
+            return
+        self.status = SessionStatus.WAITING_LOGON
+        if msg.reset_sequence_numbers:
+            # The peer asked both sides to start over, so the store is not
+            # authoritative for this handshake. Old outbox records would
+            # replay under the reused numbers.
+            self.reset_sequence_numbers()
+            await self._outbox.clear(self._session_key)
+        else:
+            # The peer identity is known now, so persisted numbers can be
+            # adopted before the Logon response consumes one.
+            await self._restore_sequence()
+        self._state.incoming_seq_num = msg.sequence
+
+        # Echo the flag so the initiator knows the reset was honoured.
+        response = FIXMessageFactory.create_logon(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=0,  # Will be set by send()
+            heartbeat_interval=self.config.heartbeat_interval,
+            reset_seq_num=msg.reset_sequence_numbers,
+        )
+        await self.send(response)
+
+        # A duplicate Logon can arrive while the response is being sent and
+        # fail the session; do not overwrite that outcome.
         if self.status == SessionStatus.WAITING_LOGON:
-            # We initiated logon, received response
-            self._state.incoming_seq_num = msg.sequence
-            self.status = SessionStatus.LOGGED_ON
-            self._state.logon_time = utc_now()
-            await self._persist_sequence()
-            logger.info("session.logon_success",
-                       sender=self.config.sender_comp_id,
-                       target=self.config.target_comp_id)
-        elif self.status in (SessionStatus.DISCONNECTED, SessionStatus.CONNECTING):
-            # We received logon, need to respond.
-            # The peer's SenderCompID is our TargetCompID: learn it so
-            # responses (including a rejection Logout) are addressed
-            # correctly instead of to the configured placeholder.
-            self.config.target_comp_id = msg.sender
-            if not await self._admit_logon(msg):
-                return
-            self.status = SessionStatus.WAITING_LOGON
-            if msg.reset_sequence_numbers:
-                # The peer asked both sides to start over, so the store is
-                # not authoritative for this handshake. Old outbox records
-                # would replay under the reused numbers.
-                self.reset_sequence_numbers()
-                await self._outbox.clear(self._session_key)
-            else:
-                # The peer identity is known now, so persisted numbers can
-                # be adopted before the Logon response consumes one.
-                await self._restore_sequence()
-            self._state.incoming_seq_num = msg.sequence
-
-            # Echo the flag so the initiator knows the reset was honoured.
-            response = FIXMessageFactory.create_logon(
-                sender=self.config.sender_comp_id,
-                target=self.config.target_comp_id,
-                seq=0,  # Will be set by send()
-                heartbeat_interval=self.config.heartbeat_interval,
-                reset_seq_num=msg.reset_sequence_numbers,
-            )
-            await self.send(response)
-
             self.status = SessionStatus.LOGGED_ON
             self._state.logon_time = utc_now()
             logger.info("session.logon_received",
-                       sender=msg.sender,
-                       target=msg.target)
+                        sender=msg.sender,
+                        target=msg.target)
 
     async def _terminate_duplicate_logon(self, msg: FIXMessage) -> None:
         """Refuse a Logon on an established session.
@@ -1105,7 +1131,9 @@ class FIXSession:
             reset_seq_num=self.config.reset_seq_num
         )
         await self.send(logon)
-        self.status = SessionStatus.WAITING_LOGON
+        # A fast peer can answer while send() awaits; keep LOGGED_ON.
+        if self.status == SessionStatus.CONNECTING:
+            self.status = SessionStatus.WAITING_LOGON
 
     async def disconnect(self) -> None:
         """Initiate session logout and park the session in WAITING_LOGOUT.
