@@ -143,7 +143,7 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.gap_fill_stale` | warning | GapFill would have moved backwards; ignored |
 | `session.sequence_reset_malformed` | warning | SequenceReset without a usable NewSeqNo |
 | `session.sequence_restored` | info | Persisted numbers adopted |
-| `session.sequences_reset` | info | Local reset requested at connect |
+| `session.sequences_reset` | info | Sequence numbers reset (local request or peer's `141=Y`) |
 | `session.rejected` | warning | Peer sent a Reject |
 | `session.reject_sent` | warning | Inbound session message answered with a Reject (`ref_seq`, `ref_tag`, `reason`) |
 | `session.comp_id_mismatch` | warning | Message addressed to the wrong firm, or from an unexpected sender |
