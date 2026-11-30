@@ -823,6 +823,77 @@ class TestFIXMessageSerialization:
         assert checksum_str.isdigit()
 
 
+class TestFIXMessageHeaderOrder:
+    """Header fields serialize in FIX 4.4 order, not assignment order."""
+
+    @staticmethod
+    def _tag_order(raw: bytes) -> list[int]:
+        return [
+            int(field.split(b"=")[0])
+            for field in raw.split(SOH.encode())
+            if field
+        ]
+
+    def test_sending_time_is_placed_in_the_header(self):
+        """A Logon sets 52 after 98/108; it must still come before them."""
+        # Arrange
+        msg = FIXMessage()
+        msg.msg_type = "A"
+        msg.sender = "CLIENT"
+        msg.target = "SERVER"
+        msg.sequence = 1
+        msg.set(98, "0")
+        msg.set(108, "30")
+        msg.sending_time = datetime(2023, 12, 20, 14, 30, 0, 123000)
+
+        # Act
+        raw = msg.serialize()
+
+        # Assert
+        assert self._tag_order(raw) == [8, 9, 35, 49, 56, 34, 52, 98, 108, 10]
+
+    def test_poss_dup_and_orig_sending_time_stay_in_the_header(self):
+        """A replay carries 43 and 122 before its body tags."""
+        # Arrange
+        msg = FIXMessage()
+        msg.msg_type = "D"
+        msg.sender = "CLIENT"
+        msg.target = "SERVER"
+        msg.sequence = 2
+        msg.set(11, "ORDER-1")
+        msg.sending_time = datetime(2023, 12, 20, 14, 30, 0, 123000)
+        msg.set(43, "Y")
+        msg.set(122, "20231220-14:29:59.000")
+
+        # Act
+        raw = msg.serialize()
+
+        # Assert
+        assert self._tag_order(raw) == [
+            8, 9, 35, 49, 56, 34, 43, 52, 122, 11, 10,
+        ]
+
+    def test_body_fields_keep_their_insertion_order(self):
+        """Only header fields are reordered; the body is untouched."""
+        # Arrange
+        msg = FIXMessage()
+        msg.msg_type = "D"
+        msg.sender = "CLIENT"
+        msg.target = "SERVER"
+        msg.sequence = 1
+        msg.set(55, "AAPL")
+        msg.set(11, "ORDER-1")
+        msg.set(38, "100")
+        msg.sending_time = datetime(2023, 12, 20, 14, 30, 0, 123000)
+
+        # Act
+        order = self._tag_order(msg.serialize())
+
+        # Assert
+        assert order.index(55) < order.index(11) < order.index(38)
+        assert order.index(52) < order.index(55)
+
+
 class TestFIXMessageRepr:
     """Test string representations."""
 
