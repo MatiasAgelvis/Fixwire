@@ -58,6 +58,16 @@ def test_the_matrix_cites_tests():
     assert len(_citations()) > 40
 
 
+def test_the_document_has_no_conflict_markers():
+    """A stash or merge conflict must never be committed as prose."""
+    markers = ("<<<<<<<", "=======", ">>>>>>>")
+    offenders = [
+        line for line in DOC.read_text().splitlines()
+        if line.startswith(markers)
+    ]
+    assert not offenders, offenders
+
+
 def test_every_scored_row_cites_a_test():
     """A Covered or Partial row without a test breaks the document's rule."""
     uncited = [row for row in _scored_rows() if "::" not in row]
