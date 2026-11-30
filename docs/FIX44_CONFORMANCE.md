@@ -52,8 +52,8 @@ behaviour changes, the row and its test change in the same commit.
 | Sequence numbers | 8 | 8 | 0 | 0 |
 | Resend and GapFill | 11 | 11 | 0 | 0 |
 | Roles | 3 | 3 | 0 | 0 |
-| Reject | 2 | 1 | 1 | 0 |
-| **Total** | **56** | **53** | **3** | **0** |
+| Reject | 2 | 2 | 0 | 0 |
+| **Total** | **56** | **54** | **2** | **0** |
 
 ---
 
@@ -139,7 +139,7 @@ behaviour changes, the row and its test change in the same commit.
 | G-06 | A resend consumes no outgoing sequence number | Covered | `core/test_resend.py::TestResendReplay::test_resend_advances_neither_the_counter_nor_the_store` |
 | G-07 | GapFill carries the position it covers and only advances | Covered | `core/test_resend.py::TestResendGapFill::test_a_pruned_head_is_gap_filled`, `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_gap_fill_advances_when_ahead`, `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_stale_gap_fill_is_ignored` |
 | G-08 | SequenceReset (123=N) may move backwards | Covered | `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_reset_may_move_backwards` |
-| G-09 | A malformed SequenceReset is ignored | Covered | `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_malformed_reset_is_ignored_by_a_lenient_parser` |
+| G-09 | A malformed SequenceReset is rejected and leaves the baseline alone | Covered | `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_malformed_reset_is_rejected_and_leaves_the_baseline_alone` |
 | G-10 | Inbound OrigSendingTime is no later than SendingTime | Covered | `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_after_sending_time_is_rejected`, `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_before_sending_time_is_accepted`, `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_equal_is_accepted`, `core/test_inbound_validation.py::TestOrigSendingTime::test_malformed_orig_sending_time_is_rejected` |
 | G-11 | PossResend (97) is understood | Covered | `core/test_message.py::TestFIXMessagePropertiesExtended::test_poss_resend`, `core/test_message.py::TestFIXMessagePropertiesExtended::test_poss_resend_false`, `core/test_inbound_validation.py::TestPossResend::test_poss_resend_is_exposed_to_the_application` |
 
@@ -156,7 +156,7 @@ behaviour changes, the row and its test change in the same commit.
 | ID | Requirement | Status | Test |
 |---|---|---|---|
 | J-01 | A received Reject is logged without leaking its free text; the session survives | Covered | `core/test_redaction.py::TestRejectTextIsNotLogged::test_reject_text_is_omitted` proves logging and redaction. `core/test_inbound_validation.py::TestSessionContinues::test_session_survives_an_inbound_reject` asserts the session stays `LOGGED_ON`, advances its baseline, and keeps dispatching. |
-| J-02 | The engine sends a Reject for session-level errors it can name | Partial | RequiredTagMissing and CompID problems are proven by `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` and `core/test_inbound_validation.py::TestCompIDs::test_message_for_another_target_is_rejected`. Value and format errors still terminate or pass silently. |
+| J-02 | The engine sends a Reject for session-level errors it can name | Covered | RequiredTagMissing and CompID problems are proven by `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` and `core/test_inbound_validation.py::TestCompIDs::test_message_for_another_target_is_rejected`. Reason 6 (format) is proven by `core/test_inbound_validation.py::TestFieldValues::test_unparseable_number_produces_a_reject` and `core/test_inbound_validation.py::TestFieldValues::test_bad_enum_value_produces_a_reject`; reason 5 (out of range) by `core/test_inbound_validation.py::TestFieldValues::test_out_of_range_number_produces_a_reject`. The session survives: `core/test_inbound_validation.py::TestFieldValues::test_a_value_reject_does_not_end_the_session`. Application body fields stay the API layer's job, and a Reject is never answered with a Reject. |
 
 ---
 
@@ -165,16 +165,11 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Rejects for value and format errors (J-02).** A bad enum value or an
-   unparseable number should produce a Reject with the matching reason code
-   instead of passing silently.
-   - Tests: `test_bad_enum_value_produces_a_reject`,
-     `test_unparseable_number_produces_a_reject`.
-2. **Application-message required fields (H-02).** Needs conditional rules
+1. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-3. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+2. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
    a 4.2 stream; enforce and test the answer.
    - Test: `test_begin_string_version_policy`.

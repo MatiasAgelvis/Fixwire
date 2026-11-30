@@ -6,6 +6,7 @@ Handles logon, logout, heartbeat, and sequence number management.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -19,7 +20,13 @@ from fixwire.core.message import FIXMessage
 from fixwire.core.outbox import InMemoryOutbox, Outbox
 from fixwire.core.parser import FIXParseError, FIXParser, ParserConfig
 from fixwire.core.sequence import InMemorySequenceStore, SequenceState, SequenceStore
-from fixwire.core.tags import REQUIRED_TAGS, MsgType, SessionRejectReason, Tags
+from fixwire.core.tags import (
+    FIELD_FORMATS,
+    REQUIRED_TAGS,
+    MsgType,
+    SessionRejectReason,
+    Tags,
+)
 from fixwire.core.time import utc_now
 
 logger = structlog.get_logger()
@@ -73,6 +80,10 @@ class SessionRoleError(RuntimeError):
     a session. An acceptor that sent its own Logon would race the peer's.
     """
 
+
+# A FIX integer is an optional minus and ASCII digits. ``int()`` alone is
+# too permissive: it accepts surrounding spaces and digit separators.
+_INTEGER = re.compile(r"-?\d+", re.ASCII)
 
 # Session-level messages belong to session management and may be queued in
 # any state: the handshake has to work before the session is logged on.
@@ -457,6 +468,14 @@ class FIXSession:
             await self._reject_missing_tag(msg, missing_tag)
             return
 
+        # A present field can still carry a value this engine would misread.
+        # Same policy as a missing one: answer, do not fail the session.
+        value_problem = self._value_problem(msg)
+        if value_problem is not None:
+            tag, reason, text = value_problem
+            await self._send_reject(msg, tag, reason, text)
+            return
+
         orig_problem = self._orig_sending_time_problem(msg)
         if orig_problem is not None:
             tag, reason, text = orig_problem
@@ -508,6 +527,60 @@ class FIXSession:
         for tag in REQUIRED_TAGS.get(msg.msg_type, ()):
             if not msg.has(tag):
                 return tag
+        return None
+
+    def _value_problem(
+        self, msg: FIXMessage
+    ) -> tuple[int, SessionRejectReason, str] | None:
+        """Return the first inbound field whose value cannot be used.
+
+        Only fields in ``FIELD_FORMATS`` are checked: the ones whose value
+        the session itself reads. An unparseable number is a format error
+        (6); a well-formed number outside the field's domain is a value
+        error (5).
+
+        Three fields are deliberately absent from that table:
+
+        - MsgType (35): an application type this engine does not model is
+          still a legal message, so an unknown value must pass through.
+        - MsgSeqNum (34): the sequence check owns it, with its own
+          duplicate and gap semantics.
+        - EncryptMethod (98): an unsupported method terminates the session
+          with a Logout, because it cannot be renegotiated mid-stream.
+
+        A Reject is never validated, for the same reason a missing required
+        tag is not: two engines must not bounce Rejects at each other.
+        """
+        if msg.msg_type == MsgType.REJECT:
+            return None
+
+        session_level = msg.msg_type in _SESSION_LEVEL_MSG_TYPES
+        for tag, raw in msg.items():
+            fmt = FIELD_FORMATS.get(tag)
+            if fmt is None or (fmt.session_only and not session_level):
+                continue
+
+            if fmt.kind == "flag":
+                if raw not in ("Y", "N"):
+                    return (
+                        tag,
+                        SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE,
+                        f"Tag {tag} must be Y or N",
+                    )
+                continue
+
+            if _INTEGER.fullmatch(raw) is None:
+                return (
+                    tag,
+                    SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE,
+                    f"Tag {tag} is not an integer",
+                )
+            if fmt.minimum is not None and int(raw) < fmt.minimum:
+                return (
+                    tag,
+                    SessionRejectReason.VALUE_IS_INCORRECT,
+                    f"Tag {tag} is below {fmt.minimum}",
+                )
         return None
 
     def _comp_id_problem(self, msg: FIXMessage) -> int | None:
@@ -1058,18 +1131,8 @@ class FIXSession:
           real message look like a gap.
         - Reset (123=N) is unconditional and may move backwards, which is
           what makes it usable for administrative recovery.
-
-        ``NewSeqNo`` defaults to 0 when tag 36 is missing or malformed, so
-        a non-positive value is treated as a malformed message and dropped
-        rather than zeroing the baseline.
         """
         new_seq = msg.new_sequence_number
-
-        if new_seq <= 0:
-            logger.warning("session.sequence_reset_malformed",
-                           gap_fill=msg.gap_fill_flag,
-                           new_seq_no=new_seq)
-            return
 
         if msg.gap_fill_flag:
             expected = self.get_next_expected_seq_num()

@@ -142,7 +142,6 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.sequence_reset` | info | SequenceReset (123=N) applied |
 | `session.gap_fill` | info | SequenceReset-GapFill applied |
 | `session.gap_fill_stale` | warning | GapFill would have moved backwards; ignored |
-| `session.sequence_reset_malformed` | warning | SequenceReset without a usable NewSeqNo |
 | `session.sequence_restored` | info | Persisted numbers adopted |
 | `session.sequences_reset` | info | Sequence numbers reset (local request or peer's `141=Y`) |
 | `session.rejected` | warning | Peer sent a Reject |

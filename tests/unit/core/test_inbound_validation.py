@@ -14,7 +14,7 @@ import pytest
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.message import FIXMessage
 from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
-from fixwire.core.tags import MsgType, Tags
+from fixwire.core.tags import MsgType, SessionRejectReason, Tags
 
 
 def _logged_on(**overrides) -> FIXSession:
@@ -552,3 +552,228 @@ class TestSessionContinues:
 
         assert len(received) == 1
         assert session.get_next_expected_seq_num() == 3
+
+
+class TestFieldValues:
+    """A field that is present but unusable earns a Reject, not silence.
+
+    Today a non-numeric BeginSeqNo reads as 0 and the ResendRequest is
+    dropped, and a misspelled PossDupFlag reads as ``False``. The peer gets
+    no answer in either case, so the mistake goes unnoticed on its side.
+    """
+
+    @pytest.mark.asyncio
+    async def test_unparseable_number_produces_a_reject(self):
+        """BeginSeqNo that is not an integer is answered with reason 6."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        request = _message(
+            MsgType.RESEND_REQUEST,
+            tags={
+                int(Tags.BEGIN_SEQ_NO): "abc",
+                int(Tags.END_SEQ_NO): "10",
+            },
+        )
+
+        # Act
+        await session.receive(request.serialize())
+
+        # Assert: the peer is told which field and why
+        assert received == []
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.sender == "CLIENT"
+        assert reject.target == "SERVER"
+        assert reject.get(Tags.REF_SEQ_NUM) == "1"
+        assert reject.get(Tags.REF_TAG_ID) == str(int(Tags.BEGIN_SEQ_NO))
+        assert reject.get(Tags.REF_MSG_TYPE) == MsgType.RESEND_REQUEST
+        assert reject.get(Tags.SESSION_REJECT_REASON) == str(
+            int(SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE)
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_value_reject_does_not_end_the_session(self):
+        """The number was valid; only the field was defective."""
+        # Arrange
+        session = _logged_on()
+        request = _message(
+            MsgType.RESEND_REQUEST,
+            tags={
+                int(Tags.BEGIN_SEQ_NO): "abc",
+                int(Tags.END_SEQ_NO): "10",
+            },
+        )
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act: the malformed request, then the next message in order
+        await session.receive(request.serialize())
+        await session.receive(_message(MsgType.HEARTBEAT, seq=2).serialize())
+
+        # Assert
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session.get_next_expected_seq_num() == 3
+        assert [msg.msg_type for msg in received] == [MsgType.HEARTBEAT]
+
+    @pytest.mark.asyncio
+    async def test_bad_enum_value_produces_a_reject(self):
+        """PossDupFlag is an enum of Y and N; anything else is rejected."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        heartbeat = _message(
+            MsgType.HEARTBEAT, tags={int(Tags.POSS_DUP_FLAG): "X"}
+        )
+
+        # Act
+        await session.receive(heartbeat.serialize())
+
+        # Assert
+        assert received == []
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(int(Tags.POSS_DUP_FLAG))
+        assert reject.get(Tags.SESSION_REJECT_REASON) == str(
+            int(SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE)
+        )
+
+    @pytest.mark.asyncio
+    async def test_out_of_range_number_produces_a_reject(self):
+        """A well-formed number outside the field's domain is reason 5."""
+        # Arrange
+        session = _logged_on()
+        request = _message(
+            MsgType.RESEND_REQUEST,
+            tags={
+                int(Tags.BEGIN_SEQ_NO): "1",
+                int(Tags.END_SEQ_NO): "-1",
+            },
+        )
+
+        # Act
+        await session.receive(request.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(int(Tags.END_SEQ_NO))
+        assert reject.get(Tags.SESSION_REJECT_REASON) == str(
+            int(SessionRejectReason.VALUE_IS_INCORRECT)
+        )
+
+    @pytest.mark.asyncio
+    async def test_zero_end_sequence_number_is_accepted(self):
+        """EndSeqNo=0 means 'to the end', so zero is in range here."""
+        # Arrange
+        session = _logged_on()
+        request = _message(
+            MsgType.RESEND_REQUEST,
+            tags={
+                int(Tags.BEGIN_SEQ_NO): "1",
+                int(Tags.END_SEQ_NO): "0",
+            },
+        )
+
+        # Act
+        await session.receive(request.serialize())
+
+        # Assert: accepted, so there is nothing to answer
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
+    async def test_valid_flag_values_are_not_rejected(self):
+        """The two legal flag values pass validation untouched."""
+        # Arrange
+        session = _logged_on()
+        heartbeat = _message(
+            MsgType.HEARTBEAT,
+            tags={
+                int(Tags.POSS_DUP_FLAG): "Y",
+                int(Tags.POSS_RESEND): "N",
+            },
+        )
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(heartbeat.serialize())
+
+        # Assert
+        assert [msg.msg_type for msg in received] == [MsgType.HEARTBEAT]
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
+    async def test_application_body_fields_are_not_validated(self):
+        """Order fields are the API layer's schema, not the session's."""
+        # Arrange
+        session = _logged_on()
+        order = _message(
+            MsgType.NEW_ORDER_SINGLE,
+            tags={
+                11: "ORD-1",
+                21: "1",
+                55: "AAPL",
+                54: "Z",  # not a Side value
+                38: "many",  # not a quantity
+                40: "1",
+            },
+        )
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(order.serialize())
+
+        # Assert
+        assert [msg.msg_type for msg in received] == [
+            MsgType.NEW_ORDER_SINGLE
+        ]
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
+    async def test_header_flags_are_validated_on_application_messages(self):
+        """The session reads PossDupFlag on every message, so it checks it."""
+        # Arrange
+        session = _logged_on()
+        order = _message(
+            MsgType.NEW_ORDER_SINGLE,
+            tags={
+                11: "ORD-1",
+                21: "1",
+                55: "AAPL",
+                54: "1",
+                38: "100",
+                40: "1",
+                int(Tags.POSS_DUP_FLAG): "X",
+            },
+        )
+
+        # Act
+        await session.receive(order.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(int(Tags.POSS_DUP_FLAG))
+        assert reject.get(Tags.REF_MSG_TYPE) == MsgType.NEW_ORDER_SINGLE
+        assert reject.get(Tags.SESSION_REJECT_REASON) == str(
+            int(SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE)
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_reject_is_never_answered_with_a_reject(self):
+        """Two engines must not bounce Rejects at each other."""
+        # Arrange
+        session = _logged_on()
+        reject = FIXMessageFactory.create_reject(
+            "SERVER", "CLIENT", seq=1, ref_seq_num=1
+        )
+        reject.set(Tags.POSS_DUP_FLAG, "X")
+
+        # Act
+        await session.receive(reject.serialize())
+
+        # Assert: consumed, no reply, baseline advanced
+        assert _drain(session) == []
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session.get_next_expected_seq_num() == 2

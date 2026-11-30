@@ -20,7 +20,7 @@ from fixwire.core.session import (
     SessionRoleError,
     SessionStatus,
 )
-from fixwire.core.tags import MsgType, Tags
+from fixwire.core.tags import MsgType, SessionRejectReason, Tags
 from fixwire.core.time import utc_now
 
 
@@ -1665,13 +1665,15 @@ class TestFIXSessionSequenceResetSemantics:
         assert session.get_next_expected_seq_num() == 3
 
     @pytest.mark.asyncio
-    async def test_malformed_reset_is_ignored_by_a_lenient_parser(self):
+    async def test_malformed_reset_is_rejected_and_leaves_the_baseline_alone(
+        self,
+    ):
         """A SequenceReset with an unusable NewSeqNo must not zero the baseline.
 
         Strict parsing rejects this message outright; a lenient parser
         delivers it. The tag is present (so required-tag validation passes)
-        but its value is not an integer, and the handler has to cope with
-        NewSeqNo defaulting to 0.
+        but its value is not an integer, so value validation answers with a
+        Reject instead of letting the handler apply a defaulted zero.
         """
         # Arrange
         session = FIXSession(
@@ -1693,5 +1695,11 @@ class TestFIXSessionSequenceResetSemantics:
         # Act
         await session.receive(msg.serialize())
 
-        # Assert: ignored rather than applied as a negative baseline
+        # Assert: answered, and the baseline is untouched
+        reject = session._send_queue.get_nowait()
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.get(Tags.REF_TAG_ID) == str(int(Tags.NEW_SEQ_NO))
+        assert reject.get(Tags.SESSION_REJECT_REASON) == str(
+            int(SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE)
+        )
         assert session.get_next_expected_seq_num() == 10

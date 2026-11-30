@@ -3,7 +3,9 @@
 Complete tag registry for FIX 4.4 protocol.
 """
 
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
+from typing import Literal
 
 
 class MsgType(StrEnum):
@@ -421,6 +423,43 @@ REQUIRED_TAGS: dict[str, list[int]] = {
     "V": HEADER_TAGS + [262, 263, 264, 265, 267],  # MarketDataRequest
     "W": HEADER_TAGS + [262, 55, 268],  # MarketDataSnapshotFullRefresh
     "X": HEADER_TAGS + [262, 268],  # MarketDataIncrementalRefresh
+}
+
+
+@dataclass(frozen=True)
+class FieldFormat:
+    """The shape an inbound field's value must have.
+
+    ``session_only`` marks a body field that only session-level messages
+    carry. Header flags keep their fixed domain on every message, so they
+    are checked everywhere.
+    """
+
+    kind: Literal["int", "flag"]
+    minimum: int | None = None
+    session_only: bool = True
+
+
+# Fields the engine itself reads. A malformed value here is not merely
+# ignored, it is silently misread: a non-numeric HeartBtInt becomes 0 (timers
+# switch off) and a misspelled PossDupFlag becomes False (duplicate detection
+# switches off). A Reject turns that silent misreading into an answer the
+# peer can act on.
+#
+# The application schema is deliberately absent: order fields are conditional
+# (OrderQty depends on OrdType) and belong to the API layer.
+FIELD_FORMATS: dict[int, FieldFormat] = {
+    Tags.POSS_DUP_FLAG: FieldFormat("flag", session_only=False),
+    Tags.POSS_RESEND: FieldFormat("flag", session_only=False),
+    Tags.GAP_FILL_FLAG: FieldFormat("flag"),
+    Tags.RESET_SEQ_NUM_FLAG: FieldFormat("flag"),
+    Tags.HEART_BT_INT: FieldFormat("int", minimum=0),
+    Tags.BEGIN_SEQ_NO: FieldFormat("int", minimum=1),
+    Tags.END_SEQ_NO: FieldFormat("int", minimum=0),  # 0 means "to the end"
+    Tags.NEW_SEQ_NO: FieldFormat("int", minimum=1),
+    Tags.REF_SEQ_NUM: FieldFormat("int", minimum=0),
+    Tags.REF_TAG_ID: FieldFormat("int", minimum=0),
+    Tags.SESSION_REJECT_REASON: FieldFormat("int", minimum=0),
 }
 
 # Optional tags for common message types
