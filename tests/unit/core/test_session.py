@@ -756,6 +756,83 @@ class TestFIXSessionResetSeqNumOnLogon:
         assert await outbox.count(("CLIENT", "SERVER")) == 1
 
 
+class TestFIXSessionLogonValues:
+    """Logon field values must be ones this engine can honour."""
+
+    @pytest.mark.asyncio
+    async def test_acceptor_rejects_nonzero_encrypt_method(self):
+        """This engine cannot negotiate FIX-layer encryption."""
+        # Arrange: the peer identity is not learned yet
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="UNKNOWN")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "1")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert "EncryptMethod" in logout.get(Tags.TEXT)
+        assert logout.target == "CLIENT"
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_initiator_rejects_nonzero_encrypt_method_in_the_response(self):
+        """A peer cannot switch encryption on after the fact."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="CLIENT", target_comp_id="SERVER")
+        )
+        session.status = SessionStatus.WAITING_LOGON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "2")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_malformed_encrypt_method_is_rejected(self):
+        """A non-numeric EncryptMethod is not silently read as zero."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+        logon.set(Tags.ENCRYPT_METHOD, "not-a-number")
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_zero_encrypt_method_is_accepted(self):
+        """The ordinary handshake still works."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session._send_queue.get_nowait().msg_type == MsgType.LOGON
+
+
 class TestFIXSessionDuplicateLogon:
     """A Logon on an established session is a protocol violation.
 
