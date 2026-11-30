@@ -457,6 +457,12 @@ class FIXSession:
             await self._reject_missing_tag(msg, missing_tag)
             return
 
+        orig_problem = self._orig_sending_time_problem(msg)
+        if orig_problem is not None:
+            tag, reason, text = orig_problem
+            await self._send_reject(msg, tag, reason, text)
+            return
+
         # Session level messages
         if msg_type == MsgType.LOGON:
             await self._handle_logon(msg)
@@ -543,6 +549,38 @@ class FIXSession:
             SessionRejectReason.COMPID_PROBLEM,
             f"CompID problem: tag {tag}",
         )
+
+    def _orig_sending_time_problem(
+        self, msg: FIXMessage
+    ) -> tuple[int, SessionRejectReason, str] | None:
+        """Check OrigSendingTime (122) against SendingTime (52).
+
+        A retransmission must not claim to have been sent after the message
+        that carries it. Only checked when 122 is present.
+        """
+        if not msg.has(Tags.ORIG_SENDING_TIME):
+            return None
+        original = msg.orig_sending_time
+        if original is None:
+            return (
+                Tags.ORIG_SENDING_TIME,
+                SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE,
+                "Invalid OrigSendingTime",
+            )
+        sent = msg.sending_time
+        if sent is None:
+            return (
+                Tags.SENDING_TIME,
+                SessionRejectReason.INCORRECT_DATA_FORMAT_FOR_VALUE,
+                "Invalid SendingTime",
+            )
+        if original > sent:
+            return (
+                Tags.ORIG_SENDING_TIME,
+                SessionRejectReason.SENDINGTIME_ACCURACY_PROBLEM,
+                "OrigSendingTime is later than SendingTime",
+            )
+        return None
 
     async def _reject_missing_tag(self, msg: FIXMessage, tag: int) -> None:
         """Tell the peer which required tag its message lacked.
