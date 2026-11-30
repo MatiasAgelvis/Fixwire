@@ -439,6 +439,10 @@ class FIXSession:
         elif msg_type == MsgType.SEQUENCE_RESET:
             await self._handle_sequence_reset(msg)
 
+        # A handler that failed the session must not hand the message on.
+        if self.status == SessionStatus.ERROR:
+            return
+
         # Hand the message to the application. A dispatcher (installed by
         # the runner) keeps slow callbacks off the receive path.
         if self._callback_dispatcher is not None:
@@ -650,7 +654,12 @@ class FIXSession:
 
         Both roles consume the Logon, so both set the incoming baseline to
         its MsgSeqNum: the next expected message is ``msg.sequence + 1``.
+        A Logon on an established session is refused instead.
         """
+        if self.status == SessionStatus.LOGGED_ON:
+            await self._terminate_duplicate_logon(msg)
+            return
+
         if self.status == SessionStatus.WAITING_LOGON:
             # We initiated logon, received response
             self._state.incoming_seq_num = msg.sequence
@@ -688,6 +697,27 @@ class FIXSession:
             logger.info("session.logon_received",
                        sender=msg.sender,
                        target=msg.target)
+
+    async def _terminate_duplicate_logon(self, msg: FIXMessage) -> None:
+        """Refuse a Logon on an established session.
+
+        Accepting it would let the peer run a second handshake over the same
+        stream and reset the baseline underneath live traffic. Sending a
+        Logout and moving to ERROR mirrors the duplicate-identity policy in
+        the server.
+        """
+        logger.warning("session.duplicate_logon",
+                       received_seq=msg.sequence,
+                       sender=self.config.sender_comp_id,
+                       target=self.config.target_comp_id)
+        logout = FIXMessageFactory.create_logout(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=0,  # Will be set by send()
+            text="Session already logged on",
+        )
+        await self.send(logout)
+        self.status = SessionStatus.ERROR
 
     async def _handle_logout(self, msg: FIXMessage) -> None:
         """Handle Logout message."""

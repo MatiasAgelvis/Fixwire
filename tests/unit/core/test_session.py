@@ -608,6 +608,61 @@ class TestFIXSessionLogonBaseline:
         assert session.get_next_expected_seq_num() == 8
 
 
+class TestFIXSessionDuplicateLogon:
+    """A Logon on an established session is a protocol violation.
+
+    Accepting it would let the peer run a second handshake over the same
+    stream and reset the baseline underneath live traffic.
+    """
+
+    @pytest.mark.asyncio
+    async def test_second_logon_queues_a_logout(self, session):
+        """The peer is told why the second Logon is refused."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=5)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        logout = session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert "already logged on" in logout.get(Tags.TEXT)
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_second_logon_does_not_echo_a_logon(self, session):
+        """Exactly one reply: a Logout, never another Logon."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=5)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        queued = []
+        while not session._send_queue.empty():
+            queued.append(session._send_queue.get_nowait())
+        assert [msg.msg_type for msg in queued] == [MsgType.LOGOUT]
+
+    @pytest.mark.asyncio
+    async def test_second_logon_is_not_dispatched(self, session):
+        """An invalid Logon never reaches application callbacks."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        received = []
+        session.on_message(received.append)
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=5)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        assert received == []
+
+
 class TestFIXSessionIncomingSequence:
     """Incoming sequence number verification (FIX 4.4).
 

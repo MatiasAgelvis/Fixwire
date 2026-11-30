@@ -96,6 +96,16 @@ Two storage options, needing a decision:
 Prune either on append or on a timer, and expose the retention window in
 `SessionConfig` next to the outbox bound.
 
+## Session Correctness
+
+### [ ] Dispatch Logon by role, not by status
+
+`_handle_logon` infers the handshake step from `SessionStatus`. An initiator
+whose Logon response arrives while the session is still `CONNECTING` (a very
+fast peer, or an in-memory transport) would take the acceptor branch and
+send a second Logon. Dispatch on `config.role` instead, and update the
+tests that currently rely on the status-based acceptor branch.
+
 ## Session API Guards
 
 ### [x] Refuse application messages when not logged on
