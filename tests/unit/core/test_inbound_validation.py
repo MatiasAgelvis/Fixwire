@@ -190,6 +190,99 @@ def _waiting_logon(**overrides) -> FIXSession:
     return session
 
 
+class TestPreLogonTraffic:
+    """Before Logon, only messages that can finish the handshake matter."""
+
+    @pytest.mark.asyncio
+    async def test_application_message_before_logon_is_dropped(self):
+        """An acceptor does not deliver traffic for a session it has not opened."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = _message(
+            MsgType.NEW_ORDER_SINGLE, sender="CLIENT", target="SERVER"
+        )
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert received == []
+        assert _drain(session) == []
+        assert session.status == SessionStatus.DISCONNECTED
+
+    @pytest.mark.asyncio
+    async def test_heartbeat_before_logon_is_dropped(self):
+        """Keepalives belong to a session that does not exist yet."""
+        # Arrange
+        session = _waiting_logon()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(_message(MsgType.HEARTBEAT).serialize())
+
+        # Assert
+        assert received == []
+        assert _drain(session) == []
+        assert session.status == SessionStatus.WAITING_LOGON
+
+    @pytest.mark.asyncio
+    async def test_test_request_before_logon_is_not_answered(self):
+        """A pre-logon TestRequest must not produce a Heartbeat."""
+        # Arrange
+        session = _waiting_logon()
+        request = _message(
+            MsgType.TEST_REQUEST, tags={int(Tags.TEST_REQ_ID): "REQ-1"}
+        )
+
+        # Act
+        await session.receive(request.serialize())
+
+        # Assert
+        assert _drain(session) == []
+        assert session.status == SessionStatus.WAITING_LOGON
+
+    @pytest.mark.asyncio
+    async def test_logout_before_logon_is_processed(self):
+        """A Logout can abort the handshake and must be answered."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+        )
+        msg = _message(MsgType.LOGOUT, sender="CLIENT", target="SERVER")
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        [response] = _drain(session)
+        assert response.msg_type == MsgType.LOGOUT
+        assert session.status == SessionStatus.DISCONNECTED
+
+    @pytest.mark.asyncio
+    async def test_reject_before_logon_is_allowed(self):
+        """An acceptor may answer a bad Logon with a Reject."""
+        # Arrange
+        session = _waiting_logon()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        reject = FIXMessageFactory.create_reject(
+            "SERVER", "CLIENT", seq=1, ref_seq_num=1
+        )
+
+        # Act
+        await session.receive(reject.serialize())
+
+        # Assert
+        assert len(received) == 1
+        assert _drain(session) == []
+        assert session.status == SessionStatus.WAITING_LOGON
+
+
 class TestCompIDs:
     """The CompID pair is the session identity; a mismatch is not ours."""
 

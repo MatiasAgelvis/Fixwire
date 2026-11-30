@@ -86,6 +86,20 @@ _SESSION_LEVEL_MSG_TYPES: frozenset[MsgType] = frozenset({
     MsgType.REJECT,
 })
 
+# Before the session is established only these can complete or abort the
+# handshake. Everything else belongs to a session that does not exist yet.
+_PRE_LOGON_MSG_TYPES: frozenset[MsgType] = frozenset({
+    MsgType.LOGON,
+    MsgType.LOGOUT,
+    MsgType.REJECT,
+})
+
+_PRE_LOGON_STATUSES: frozenset[SessionStatus] = frozenset({
+    SessionStatus.DISCONNECTED,
+    SessionStatus.CONNECTING,
+    SessionStatus.WAITING_LOGON,
+})
+
 # Administrative traffic is never replayed: re-emitting a Logon, Heartbeat or
 # Reject would repeat an action the peer has already taken. It is gap-filled
 # instead, which is the same distinction the send guard draws.
@@ -409,6 +423,20 @@ class FIXSession:
         comp_problem = self._comp_id_problem(msg)
         if comp_problem is not None:
             await self._reject_comp_id(msg, comp_problem)
+            return
+
+        # Until the session is established, only messages that can complete
+        # or abort the handshake are meaningful. Anything else belongs to a
+        # session that does not exist yet.
+        if (
+            self.status in _PRE_LOGON_STATUSES
+            and msg_type not in _PRE_LOGON_MSG_TYPES
+        ):
+            logger.warning("session.pre_logon_message_dropped",
+                           msg_type=msg_type,
+                           seq=msg.sequence,
+                           sender=self.config.sender_comp_id,
+                           target=self.config.target_comp_id)
             return
 
         # Verify the incoming sequence before anything else sees the message.

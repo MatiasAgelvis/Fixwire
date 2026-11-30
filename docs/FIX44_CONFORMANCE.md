@@ -46,14 +46,14 @@ behaviour changes, the row and its test change in the same commit.
 |---|---:|---:|---:|---:|
 | Framing and checksum | 10 | 9 | 1 | 0 |
 | Header and required fields | 4 | 3 | 1 | 0 |
-| Logon and session establishment | 8 | 5 | 2 | 1 |
+| Logon and session establishment | 8 | 6 | 1 | 1 |
 | Heartbeat and TestRequest | 6 | 5 | 0 | 1 |
 | Logout | 4 | 4 | 0 | 0 |
 | Sequence numbers | 8 | 8 | 0 | 0 |
 | Resend and GapFill | 11 | 9 | 0 | 2 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **46** | **6** | **4** |
+| **Total** | **56** | **47** | **5** | **4** |
 
 ---
 
@@ -90,7 +90,7 @@ behaviour changes, the row and its test change in the same commit.
 | L-03 | Logon carries EncryptMethod (98) and HeartBtInt (108) | Covered | `core/test_factory.py::TestFIXMessageFactorySessionMessages::test_create_logon` (outbound), `core/test_inbound_validation.py::TestRequiredTags::test_logon_missing_a_required_tag_is_rejected` (inbound) |
 | L-04 | EncryptMethod is 0 (none) | Missing | Any inbound value is accepted. |
 | L-05 | ResetSeqNumFlag (141=Y) resets counters on both sides | Partial | Outbound reset is proven by `core/test_session.py::TestFIXSessionSequenceNumbers::test_connect_resets_sequence_numbers_when_configured` and `core/test_sequence_persistence.py::TestSequencePersistence::test_reset_seq_num_ignores_persisted_numbers`. An inbound Logon with 141=Y is ignored. |
-| L-06 | No application traffic before the session is established | Partial | Outbound is refused by `core/test_session.py::TestFIXSessionSendGuard::test_rejects_application_message_when_disconnected`. Inbound application messages arriving before Logon are still dispatched to callbacks. |
+| L-06 | No application traffic before the session is established | Covered | Outbound: `core/test_session.py::TestFIXSessionSendGuard::test_rejects_application_message_when_disconnected`. Inbound: `core/test_inbound_validation.py::TestPreLogonTraffic::test_application_message_before_logon_is_dropped`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_heartbeat_before_logon_is_dropped`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_test_request_before_logon_is_not_answered`. Handshake messages stay allowed: `core/test_inbound_validation.py::TestPreLogonTraffic::test_logout_before_logon_is_processed`, `core/test_inbound_validation.py::TestPreLogonTraffic::test_reject_before_logon_is_allowed`. |
 | L-07 | A second Logon on a live connection is rejected | Covered | `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_queues_a_logout`, `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_does_not_echo_a_logon`, `core/test_session.py::TestFIXSessionDuplicateLogon::test_second_logon_is_not_dispatched` |
 | L-08 | Admission policy can veto a Logon | Covered | `core/test_session.py::TestFIXSessionLogonAdmission::test_validator_can_reject_logon`, `core/test_session.py::TestFIXSessionLogonAdmission::test_validator_can_accept_logon` |
 
@@ -165,30 +165,27 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
-   Logon (and a Logout) until the session is established.
-   - Test: `test_application_message_before_logon_is_not_dispatched`.
-2. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
+1. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
    counters when the peer's Logon carries 141=Y.
    - Test: `test_inbound_logon_with_reset_flag_resets_both_counters`.
-3. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
+2. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
    HeartBtInt=0 as "no heartbeats".
    - Tests: `test_rejects_nonzero_encrypt_method`,
      `test_zero_heartbeat_interval_disables_the_timer`.
-4. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
+3. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
    whose 122 is later than its 52; define 97 and document its semantics.
    - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
      `test_poss_resend_is_defined`.
-5. **Rejects for value and format errors (J-02).** A bad enum value or an
+4. **Rejects for value and format errors (J-02).** A bad enum value or an
    unparseable number should produce a Reject with the matching reason code
    instead of passing silently.
    - Tests: `test_bad_enum_value_produces_a_reject`,
      `test_unparseable_number_produces_a_reject`.
-6. **Application-message required fields (H-02).** Needs conditional rules
+5. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-7. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+6. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
    a 4.2 stream; enforce and test the answer.
    - Test: `test_begin_string_version_policy`.
