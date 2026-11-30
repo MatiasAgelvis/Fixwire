@@ -529,3 +529,26 @@ class TestSessionContinues:
         [response] = _drain(session)
         assert response.msg_type == MsgType.HEARTBEAT
         assert response.get(Tags.TEST_REQ_ID) == "REQ-1"
+
+    @pytest.mark.asyncio
+    async def test_session_survives_an_inbound_reject(self):
+        """A Reject is informational; the session keeps processing in order."""
+        # Arrange
+        session = _logged_on()
+        reject = FIXMessageFactory.create_reject(
+            "SERVER", "CLIENT", seq=1, ref_seq_num=1
+        )
+
+        # Act: the peer's Reject, then the next message in order
+        await session.receive(reject.serialize())
+
+        # Assert: still live, baseline advanced, and the next message flows
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session.get_next_expected_seq_num() == 2
+
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        await session.receive(_message(MsgType.HEARTBEAT, seq=2).serialize())
+
+        assert len(received) == 1
+        assert session.get_next_expected_seq_num() == 3
