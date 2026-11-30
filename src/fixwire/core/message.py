@@ -119,24 +119,32 @@ class FIXMessage:
         """Set sequence number (Tag 34)."""
         self._tags[Tags.MSG_SEQ_NUM] = str(value)
 
+    @staticmethod
+    def _parse_time(raw: str) -> datetime | None:
+        """Parse a FIX UTC timestamp, with or without milliseconds."""
+        if not raw:
+            return None
+        for fmt in ("%Y%m%d-%H:%M:%S.%f", "%Y%m%d-%H:%M:%S"):
+            try:
+                return datetime.strptime(raw, fmt)
+            except ValueError:
+                continue
+        return None
+
     @property
     def sending_time(self) -> datetime | None:
         """Get sending time (Tag 52)."""
-        raw = self._tags.get(Tags.SENDING_TIME, "")
-        if raw:
-            try:
-                return datetime.strptime(raw, "%Y%m%d-%H:%M:%S.%f")
-            except ValueError:
-                try:
-                    return datetime.strptime(raw, "%Y%m%d-%H:%M:%S")
-                except ValueError:
-                    return None
-        return None
+        return self._parse_time(self._tags.get(Tags.SENDING_TIME, ""))
 
     @sending_time.setter
     def sending_time(self, value: datetime) -> None:
         """Set sending time (Tag 52)."""
         self._tags[Tags.SENDING_TIME] = value.strftime("%Y%m%d-%H:%M:%S.%f")[:-3]
+
+    @property
+    def orig_sending_time(self) -> datetime | None:
+        """Get original sending time (Tag 122)."""
+        return self._parse_time(self._tags.get(Tags.ORIG_SENDING_TIME, ""))
 
     def get(self, tag: int, default: str = "") -> str:
         """Get tag value with default."""
@@ -402,6 +410,16 @@ class FIXMessage:
     def reset_sequence_numbers(self) -> bool:
         """Whether to reset sequence numbers on logon (Tag 141)."""
         return self.get(Tags.RESET_SEQ_NUM_FLAG) == "Y"
+
+    @property
+    def poss_resend(self) -> bool:
+        """Whether the sender marks this as an application resend (Tag 97).
+
+        PossResend is a hint, not a session-level retransmission: the message
+        carries a new MsgSeqNum and is delivered normally. The application
+        decides whether it has already processed the business content.
+        """
+        return self.get(Tags.POSS_RESEND) == "Y"
 
     # --- Sequence / Resend ---
 

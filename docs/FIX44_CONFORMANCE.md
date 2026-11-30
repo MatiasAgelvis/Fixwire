@@ -50,10 +50,10 @@ behaviour changes, the row and its test change in the same commit.
 | Heartbeat and TestRequest | 6 | 6 | 0 | 0 |
 | Logout | 4 | 4 | 0 | 0 |
 | Sequence numbers | 8 | 8 | 0 | 0 |
-| Resend and GapFill | 11 | 9 | 0 | 2 |
+| Resend and GapFill | 11 | 11 | 0 | 0 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **50** | **4** | **2** |
+| **Total** | **56** | **52** | **4** | **0** |
 
 ---
 
@@ -140,8 +140,8 @@ behaviour changes, the row and its test change in the same commit.
 | G-07 | GapFill carries the position it covers and only advances | Covered | `core/test_resend.py::TestResendGapFill::test_a_pruned_head_is_gap_filled`, `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_gap_fill_advances_when_ahead`, `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_stale_gap_fill_is_ignored` |
 | G-08 | SequenceReset (123=N) may move backwards | Covered | `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_reset_may_move_backwards` |
 | G-09 | A malformed SequenceReset is ignored | Covered | `core/test_session.py::TestFIXSessionSequenceResetSemantics::test_malformed_reset_is_ignored_by_a_lenient_parser` |
-| G-10 | Inbound OrigSendingTime is no later than SendingTime | Missing | Tag 122 is written on resend but never validated on receipt. |
-| G-11 | PossResend (97) is understood | Missing | The tag is not defined and no behaviour depends on it. |
+| G-10 | Inbound OrigSendingTime is no later than SendingTime | Covered | `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_after_sending_time_is_rejected`, `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_before_sending_time_is_accepted`, `core/test_inbound_validation.py::TestOrigSendingTime::test_orig_sending_time_equal_is_accepted`, `core/test_inbound_validation.py::TestOrigSendingTime::test_malformed_orig_sending_time_is_rejected` |
+| G-11 | PossResend (97) is understood | Covered | `core/test_message.py::TestFIXMessagePropertiesExtended::test_poss_resend`, `core/test_message.py::TestFIXMessagePropertiesExtended::test_poss_resend_false`, `core/test_inbound_validation.py::TestPossResend::test_poss_resend_is_exposed_to_the_application` |
 
 ## 8. Roles
 
@@ -165,20 +165,16 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
-   whose 122 is later than its 52; define 97 and document its semantics.
-   - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
-     `test_poss_resend_is_defined`.
-2. **Rejects for value and format errors (J-02).** A bad enum value or an
+1. **Rejects for value and format errors (J-02).** A bad enum value or an
    unparseable number should produce a Reject with the matching reason code
    instead of passing silently.
    - Tests: `test_bad_enum_value_produces_a_reject`,
      `test_unparseable_number_produces_a_reject`.
-3. **Application-message required fields (H-02).** Needs conditional rules
+2. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-4. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+3. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
    a 4.2 stream; enforce and test the answer.
    - Test: `test_begin_string_version_policy`.

@@ -96,6 +96,7 @@ class Tags(IntEnum):
     SENDER_COMP_ID = 49
     SENDING_TIME = 52
     TARGET_COMP_ID = 56
+    POSS_RESEND = 97
     ORIG_SENDING_TIME = 122
 
     # Session management
@@ -258,6 +259,7 @@ TAG_NAMES: dict[int, str] = {
     50: "SenderSubID",
     52: "SendingTime",
     56: "TargetCompID",
+    97: "PossResend",
     122: "OrigSendingTime",
     57: "TargetSubID",
     142: "SenderLocationID",
