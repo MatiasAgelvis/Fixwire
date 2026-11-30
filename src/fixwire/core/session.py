@@ -137,11 +137,12 @@ class SessionConfig:
     outbox: Outbox = field(default_factory=InMemoryOutbox)
 
     def __post_init__(self) -> None:
-        """Reject queue bounds that would silently mean unbounded.
+        """Reject bounds and timings that would silently misbehave.
 
         ``asyncio.Queue(maxsize=0)`` is infinite, so a zero bound would
         disable the limit instead of enforcing it. Unbounded must be written
-        as ``None`` so it is a deliberate choice.
+        as ``None`` so it is a deliberate choice. A zero heartbeat interval
+        is meaningful (heartbeats off); a negative one is not.
         """
         for name in ("callback_queue_size", "send_queue_size"):
             value = getattr(self, name)
@@ -150,6 +151,11 @@ class SessionConfig:
                     f"{name} must be a positive int or None (unbounded); "
                     f"got {value!r}"
                 )
+        if self.heartbeat_interval < 0:
+            raise ValueError(
+                "heartbeat_interval must be zero or positive; "
+                f"got {self.heartbeat_interval!r}"
+            )
 
 
 @dataclass
@@ -1078,6 +1084,10 @@ class FIXSession:
         if self.status != SessionStatus.LOGGED_ON:
             return
 
+        if self.config.heartbeat_interval <= 0:
+            # HeartBtInt=0 means no heartbeats; nothing to monitor.
+            return
+
         now = utc_now()
         time_since_last = self._elapsed_seconds(self._state.last_received_time, now)
 
@@ -1118,6 +1128,10 @@ class FIXSession:
         no extra state is needed.
         """
         if self.status != SessionStatus.LOGGED_ON:
+            return
+
+        if self.config.heartbeat_interval <= 0:
+            # HeartBtInt=0 means no heartbeats; nothing to send.
             return
 
         idle = self._elapsed_seconds(self._state.last_sent_time, utc_now())
