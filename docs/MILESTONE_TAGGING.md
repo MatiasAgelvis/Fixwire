@@ -1,0 +1,336 @@
+# Milestone Tagging — Audit & Policy
+
+**Status:** Audit of milestone tags `M0`–`M5` as of 2026-11-30, plus the cutoff
+rule to apply from M6 onward.
+**Scope:** the roadmap in `MILESTONES.md`, the git tags `M0`–`M3`, and the
+commits at which each milestone's declared test bar was actually met.
+
+---
+
+## 1. Summary
+
+- **Numbering is sound.** `MILESTONES.md` defines a contiguous **M0–M7** with no
+  gaps or duplicates. Tags use the same `M<n>` identifiers.
+- **Status:** M0–M5 are ✅ Done, M6 is 🚧 In progress, M7 is [ ] Todo.
+- **Tags:** `M0`–`M3` exist (lightweight, pushed to `origin`). **M4 and M5 are
+  marked Done but are untagged**, both locally and on `origin`.
+- **Tag targets are inconsistent.** M2 is correct; M0 and M1 point too early;
+  M3 points at a doc-only commit one step after the code cutoff.
+- **Root cause:** the repo's own *Update Discipline* requires the closing PR to
+  update `MILESTONES.md`, but the status flips for M2–M5 landed as standalone
+  doc commits (`38af2f3`, `b854931`) instead. That split the "code-complete"
+  commit from the "marked Done" commit, so there was no single obvious commit
+  to tag.
+
+### Quick reference
+
+| Milestone | Status | Current tag | Ideal cutoff | Verdict |
+|---|---|---|---|---|
+| M0 | ✅ Done | `4b879b5` (initial commit) | `5fa44f1` | ❌ too early |
+| M1 | ✅ Done | `65e2cd5` (design-docs merge) | `3510571` (m1-polish merge) | ❌ too early |
+| M2 | ✅ Done | `ac9feee` | `ac9feee` | ✅ correct |
+| M3 | ✅ Done | `38af2f3` (doc-only) | `b638bd5` (chaos-tests merge) | ⚠️ one commit late |
+| M4 | ✅ Done | — | `70670eb` (tls-integration merge) | ❌ missing |
+| M5 | ✅ Done | — | `9193335` (m5-resend merge) | ❌ missing |
+| M6 | 🚧 In progress | — | closing merge, when done | n/a |
+| M7 | [ ] Todo | — | release commit (`v1.0.0`) | n/a |
+
+---
+
+## 2. Numbering check
+
+| # | Milestone (as defined in `MILESTONES.md`) | Test bar | Status |
+|---|---|---|---|
+| M0 | Foundations (core protocol + transport) | A | ✅ Done |
+| M1 | Engine architecture (`FIXSessionRunner`, wire transport) | A | ✅ Done |
+| M2 | Protocol hardening (seq verify, heartbeat, reject, gap-fill) | B | ✅ Done |
+| M3 | Resilience (reconnect, persistence, audit logging) | B | ✅ Done |
+| M4 | Security (WSS, TLS, no-secret-in-logs) | B | ✅ Done |
+| M5 | Full resend (real replay, not just GapFill) | B | ✅ Done |
+| M6 | FIX 4.4 conformance & roles (accept + initiate) | C | 🚧 In progress |
+| M7 | V1.0 release (packaging, docs, CI, signing) | C | [ ] Todo |
+
+The sequence is contiguous and the tags match the identifiers. The only naming
+drift is historical: M1 was originally described as "extract `FIXEngine`" and
+was renamed to `FIXSessionRunner` during implementation; the roadmap already
+reflects the new name.
+
+---
+
+## 3. Findings — current tag vs. ideal cutoff
+
+| Milestone | Current tag → target | Ideal cutoff | Commit date | Why this is the threshold |
+|---|---|---|---|---|
+| M0 | `M0` → `4b879b5` *Create SPEC.md* | `5fa44f1` | 2026-10-08 16:21 | Last M0 code commit on `develop` before the roadmap was written; all Level A deliverables exist and pass. |
+| M1 | `M1` → `65e2cd5` *Merge `chore/design-docs`* | `3510571` *Merge `refactor/m1-polish`* | 2026-10-22 16:10 | Closing-PR merge; its second parent is `3b7cd3b` *docs: mark M1 milestone complete*. Core engine merge `bc920a8` is an ancestor. |
+| M2 | `M2` → `ac9feee` *Merge `fix/peer-logout-teardown`* | `ac9feee` | 2026-11-07 13:06 | Last protocol-hardening merge; Level B holds from here. |
+| M3 | `M3` → `38af2f3` *docs: mark M2 and M3 complete* | `b638bd5` *Merge `feature/m3-chaos-tests`* | 2026-11-27 09:44 | The chaos suite is M3's Level B proof; last M3 deliverable merge. `38af2f3` is a doc-only child of it. |
+| M4 | *(none)* | `70670eb` *Merge `feature/tls-integration`* | 2026-11-27 15:15 | Last M4 merge; contains TLS integration plus the M4 review checklists (`a842d4b`). |
+| M5 | *(none)* | `9193335` *Merge `feature/m5-resend`* | 2026-11-29 17:11 | Last M5 merge; outbox replay, gap-fill, atomic sequence-safe burst. |
+| M6 | *(none)* | closing merge, when done | — | Not yet reached. |
+| M7 | *(none)* | release commit | — | Not yet reached; use SemVer `v1.0.0`. |
+
+Tag type: all four existing tags are **lightweight** (`git for-each-ref` reports
+`objecttype commit`), so they carry no tagger, date, or message.
+
+---
+
+## 4. Per-milestone rationale
+
+### M0 — Foundations
+
+- **Ideal:** `5fa44f1` *refactor(transport): make WebSocketTransport.close idempotent*
+  (2026-10-08 16:21:54).
+- **Why:** it is the last first-parent code commit of the M0 deliverable set
+  before the roadmap docs (`f6c3bed` TODO.md, `b9f92dd` MILESTONES.md). At this
+  commit the message, parser, factory, session, and transport layers all exist
+  with their Level A tests. The final deliverable *merge* is `1f1b980`
+  (`feature/transport-layer`, 2026-10-08 16:00:45); `5fa44f1` is the polish that
+  follows it.
+- **Current tag:** `4b879b5` *Create SPEC.md* — the repository's first commit,
+  ~18 days before the foundations existed. This looks like a baseline tag, not a
+  completion tag.
+- **If you prefer merge-only cutoffs:** use `1f1b980` instead of `5fa44f1`.
+
+### M1 — Engine architecture
+
+- **Ideal:** `3510571` *Merge branch `refactor/m1-polish` into develop*
+  (2026-10-22 16:10:57).
+- **Why:** this is the closing-PR merge. Its second parent, `3b7cd3b`, is
+  *docs: mark M1 milestone complete*, so the code and the status flip land
+  together — exactly what the Update Discipline asks for. The core engine merge
+  `bc920a8` (`feature/engine-architecture`, 2026-10-16) is an ancestor.
+- **Current tag:** `65e2cd5` *Merge branch `chore/design-docs`* (2026-10-12),
+  which predates the engine merge by four days and the completion by ten.
+- **Note:** `cabc33a` (`fix/reset-seq-num`, 2026-10-23) comes right after M1 and
+  is sequence-reset work; it belongs to the M2/M3 boundary, not M1.
+
+### M2 — Protocol hardening
+
+- **Ideal:** `ac9feee` *Merge branch `fix/peer-logout-teardown`* (2026-11-07
+  13:06:30).
+- **Why:** it is the last of the M2 hardening merges — incoming sequence
+  verification (`fb52165`), heartbeat (`61d70c9`), teardown drain (`a23c5dc`),
+  outbound heartbeat (`40a801a`), peer-logout teardown (`ac9feee`). Level B
+  holds at this commit.
+- **Current tag:** `ac9feee` — correct.
+- **Deviation:** the ✅ Done flip happened later in `38af2f3`, bundled with M3's
+  status update, instead of inside M2's closing PR.
+
+### M3 — Resilience
+
+- **Ideal:** `b638bd5` *Merge branch `feature/m3-chaos-tests`* (2026-11-27
+  09:44:47).
+- **Why:** the chaos suite is the Level B proof the milestone declares, and this
+  is the last M3 deliverable merge.
+- **Current tag:** `38af2f3` *docs(milestones): mark M2 and M3 complete*
+  (09:50:33) — a single-parent, doc-only commit on top of `b638bd5`. The tag is
+  not wrong in *content*, but it is not a code cutoff, which breaks the rule
+  used for M2.
+
+### M4 — Security
+
+- **Ideal:** `70670eb` *Merge branch `feature/tls-integration` into develop*
+  (2026-11-27 15:15:02).
+- **Why:** last M4 merge. Its second parent, `a842d4b`, adds
+  `docs/M4_REVIEW_CHECKLISTS.md` and updates the milestone notes. WSS and mTLS
+  round-trips pass in `tests/integration/test_tls.py`.
+- **Current tag:** none.
+- **Deviation:** the ✅ Done flip is in `b854931` (2026-11-29), a standalone doc
+  commit.
+
+### M5 — Full resend
+
+- **Ideal:** `9193335` *Merge branch `feature/m5-resend` into develop*
+  (2026-11-29 17:11:05).
+- **Why:** last M5 merge. Its second parent, `b3e6e5e`, updates the milestone
+  notes. The replay semantics (original `MsgSeqNum`, `PossDupFlag=Y`,
+  `OrigSendingTime`, gap-fill over admin/pruned/corrupt entries, atomic burst)
+  are in place.
+- **Current tag:** none.
+- **Deviation:** the ✅ Done flip is in `b854931`, 14 minutes after the merge.
+
+### M6 — FIX 4.4 conformance & roles
+
+- **Status:** 🚧 In progress; no tag expected yet.
+- **Cutoff when done:** the merge commit of the closing PR. That PR must include
+  the `docs/FIX44_CONFORMANCE.md` Level C matrix, the remaining conformance work
+  (header order, pre-logon traffic, inbound 141), and the status flip.
+
+### M7 — V1.0 release
+
+- **Status:** [ ] Todo; no tag expected yet.
+- **Cutoff when done:** the release commit. Tag with SemVer **`v1.0.0`**
+  (annotated). An additional `M7` tag at the same commit is optional; if used,
+  it must point at the same commit as `v1.0.0`.
+
+---
+
+## 5. The cutoff rule (apply from M6 onward)
+
+### 5.1 Definition
+
+> **A milestone's cutoff commit is the merge commit on `develop` of the PR that
+> closes the milestone (the "closing PR").**
+
+The closing PR must, in the same PR:
+
+1. contain the milestone's final deliverable(s);
+2. prove the declared test bar (Level A/B/C) with a green suite;
+3. update `MILESTONES.md` — status → ✅ Done, notes, and any deferrals — per the
+   existing *Update Discipline*.
+
+Tagging the merge commit of that PR is what makes the rule unambiguous: the
+code, the tests, and the "Done" marker are all in one reviewable unit.
+
+### 5.2 Decision procedure
+
+1. **Find the closing PR.** It is the PR whose description closes `M<n>` and
+   whose diff flips the `MILESTONES.md` row to ✅ Done.
+2. **Confirm the bar.** Run the suite at the merge commit (or confirm CI is
+   green there). Do not tag a commit that only *claims* the bar in prose.
+3. **Confirm it is on `develop`:**
+   `git merge-base --is-ancestor <merge> develop`.
+4. **Tag the merge commit** — not a branch commit before the merge, not a
+   doc-only follow-up after it.
+5. **Create an annotated tag** (see 5.4).
+6. **Push the tag** and verify (see 5.5).
+
+### 5.3 Fallbacks and edge cases
+
+| Situation | Rule |
+|---|---|
+| The status flip landed in a separate PR/commit (historical deviation) | Retro-tag the merge commit of the **last PR that delivered a milestone deliverable** — the code-complete merge. Record the deviation in the tag message. |
+| No PR/merge exists (pre-roadmap milestones, e.g. M0) | Use the **last first-parent code commit on `develop`** that belongs to the milestone, before its docs. |
+| A hotfix lands after the tag | Do **not** move a published tag. If the bar was genuinely unmet, document it and cut a patch tag (`M<n>.1`) at the fix; otherwise the fix belongs to the next milestone. |
+| The closing PR forgot the status flip | Treat it as a process bug: fix `MILESTONES.md` in a follow-up PR, and tag the original closing merge (not the doc commit). |
+
+**Never tag:** an initial/baseline commit, a pre-merge feature-branch commit, a
+doc-only commit, or a commit that does not satisfy the declared bar.
+
+### 5.4 Tag convention
+
+- **Format:** `M<n>` for milestones (`M6`), **`v<semver>`** for releases
+  (`v1.0.0`). M7 may carry both at the same commit.
+- **Annotated, not lightweight:** `git tag -a`. The message is the audit trail.
+- **Message template:**
+
+  ```text
+  M<n> — <milestone name>
+
+  Test bar: <A|B|C>
+  Cutoff: merge <sha> (<branch>)
+  Bar proven by: <key tests / docs>
+  Status: MILESTONES.md row M<n> = Done
+  ```
+
+- **Example:**
+
+  ```sh
+  git tag -a M4 70670eb -m "M4 — Security (WSS, TLS, no-secret-in-logs)
+
+  Test bar: B
+  Cutoff: merge 70670eb (feature/tls-integration)
+  Bar proven by: tests/integration/test_tls.py, docs/M4_REVIEW_CHECKLISTS.md
+  Status: MILESTONES.md row M4 = Done"
+  ```
+
+- **Signing:** once release signing exists (M7), sign tags (`git tag -s`).
+  Milestone tags may stay unsigned until then, but stay annotated.
+
+### 5.5 Push and verify
+
+```sh
+git push origin M4
+git merge-base --is-ancestor M4 develop && echo "on develop"
+git describe --tags --abbrev=0
+git tag --contains <cutoff-sha>
+```
+
+Tags must be pushed in the same session they are created; a tag that exists
+only locally is not "reached" for anyone else. `git ls-remote --tags origin`
+is the check that the remote actually has it.
+
+### 5.6 Immutability
+
+Once a tag is pushed, treat it as immutable. If an audit finds a wrong target,
+either:
+
+- **retro-correct it** (delete + recreate + force-push) and announce it — acceptable
+  for this single-developer repo while the tags are pre-1.0; or
+- **supersede it** with a new annotated tag that points at the right commit and
+  references the old one in its message.
+
+Do not silently move a tag that downstream users may have fetched.
+
+---
+
+## 6. Recommended actions
+
+### Retroactive (bring existing tags in line)
+
+| # | Action | Command |
+|---|---|---|
+| 1 | Create missing `M4` at the TLS merge | `git tag -a M4 70670eb -m "..."` |
+| 2 | Create missing `M5` at the resend merge | `git tag -a M5 9193335 -m "..."` |
+| 3 | Move `M0` to the last foundations commit | `git tag -f -a M0 5fa44f1 -m "..."` |
+| 4 | Move `M1` to the m1-polish merge | `git tag -f -a M1 3510571 -m "..."` |
+| 5 | Optionally move `M3` to the chaos-tests merge | `git tag -f -a M3 b638bd5 -m "..."` |
+| 6 | Leave `M2` at `ac9feee` | — |
+| 7 | Push all tags | `git push --force origin M0 M1 M3 && git push origin M4 M5` |
+
+Because M0/M1/M3 already exist on `origin`, steps 3–5 require a force update and
+a `git fetch --tags --force` by anyone who already cloned.
+
+### Going forward
+
+1. **Close milestones in one PR.** The closing PR contains the final
+   deliverable, the green bar, and the `MILESTONES.md` flip.
+2. **Tag the closing merge** using the procedure in §5, annotated and pushed.
+3. **Add the tag to the milestone notes** in the same PR (e.g. "Tagged `M6`"),
+   so the roadmap and the tag never drift.
+4. **M6:** tag `M6` at its closing merge. **M7:** tag `v1.0.0` at the release
+   commit (optionally also `M7`).
+5. **Optional:** add a link to this document from the *Update Discipline*
+   section of `MILESTONES.md` so the rule is discoverable where the contract
+   lives.
+
+---
+
+## 7. Appendix — evidence
+
+Commands used to produce this audit:
+
+```sh
+# Tags, their targets, and type
+git for-each-ref refs/tags \
+  --format='%(refname:short) %(objecttype) %(objectname:short) %(*objectname:short) %(subject)'
+
+# What is on the remote
+git ls-remote --tags origin
+
+# Where each status flipped
+git log --oneline --all -- MILESTONES.md
+git show 3b7cd3b -- MILESTONES.md   # M1 -> Done
+git show 38af2f3 -- MILESTONES.md   # M2, M3 -> Done
+git show b854931 -- MILESTONES.md   # M4, M5 -> Done; M6 -> In progress
+
+# Closing merges and their second parents
+git log -1 --format='%p' 3510571    # bc920a8 3b7cd3b
+git log -1 --format='%p' 70670eb    # f54c95d a842d4b
+git log -1 --format='%p' 9193335    # 70670eb b3e6e5e
+git log -1 --format='%p' b638bd5    # 06f8210 9711a6f
+
+# M0 boundary
+git log --first-parent --oneline 1f1b980..b9f92dd
+```
+
+Observed facts:
+
+- Local and remote tags are exactly `M0`, `M1`, `M2`, `M3`; all lightweight.
+- `M0` → `4b879b5` (2026-09-20), `M1` → `65e2cd5` (2026-10-12),
+  `M2` → `ac9feee` (2026-11-07), `M3` → `38af2f3` (2026-11-27).
+- `38af2f3` and `b854931` are single-parent doc commits on `develop`, i.e. the
+  status flips were not part of the closing PRs for M2–M5.
+- `3b7cd3b` is the second parent of `3510571`, so M1's flip *was* part of its
+  closing PR — the one historical milestone that followed the discipline.
