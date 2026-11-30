@@ -14,7 +14,12 @@ from fixwire.core.sequence import (
     SequenceState,
     SequenceStoreError,
 )
-from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.session import (
+    FIXSession,
+    SessionConfig,
+    SessionRole,
+    SessionStatus,
+)
 from fixwire.core.tags import MsgType
 
 KEY = ("CLIENT", "SERVER")
@@ -165,6 +170,7 @@ class TestSequencePersistence:
             SessionConfig(
                 sender_comp_id="SERVER",
                 target_comp_id="PLACEHOLDER",
+                role=SessionRole.ACCEPTOR,
                 sequence_store=store,
             )
         )
@@ -238,6 +244,7 @@ class TestSequencePersistence:
             SessionConfig(
                 sender_comp_id="SERVER",
                 target_comp_id="PLACEHOLDER",
+                role=SessionRole.ACCEPTOR,
                 sequence_store=store,
             )
         )
