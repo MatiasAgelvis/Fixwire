@@ -706,17 +706,25 @@ class FIXSession:
             if not await self._admit_logon(msg):
                 return
             self.status = SessionStatus.WAITING_LOGON
-            # The peer identity is known now, so persisted numbers can be
-            # adopted before the Logon response consumes an outgoing one.
-            await self._restore_sequence()
+            if msg.reset_sequence_numbers:
+                # The peer asked both sides to start over, so the store is
+                # not authoritative for this handshake. Old outbox records
+                # would replay under the reused numbers.
+                self.reset_sequence_numbers()
+                await self._outbox.clear(self._session_key)
+            else:
+                # The peer identity is known now, so persisted numbers can
+                # be adopted before the Logon response consumes one.
+                await self._restore_sequence()
             self._state.incoming_seq_num = msg.sequence
 
-            # Send logon response using factory
+            # Echo the flag so the initiator knows the reset was honoured.
             response = FIXMessageFactory.create_logon(
                 sender=self.config.sender_comp_id,
                 target=self.config.target_comp_id,
                 seq=0,  # Will be set by send()
-                heartbeat_interval=self.config.heartbeat_interval
+                heartbeat_interval=self.config.heartbeat_interval,
+                reset_seq_num=msg.reset_sequence_numbers,
             )
             await self.send(response)
 
@@ -1001,9 +1009,11 @@ class FIXSession:
         if self.config.reset_seq_num:
             # Starting a new sequence overwrites the stored one as soon as
             # the Logon is queued, so the persisted numbers are ignored
-            # rather than explicitly cleared.
+            # rather than explicitly cleared. The outbox is different: old
+            # messages would replay under the numbers about to be reused.
             self._state.outgoing_seq_num = 0
             self._state.incoming_seq_num = 0
+            await self._outbox.clear(self._session_key)
         else:
             await self._restore_sequence()
 
