@@ -204,6 +204,8 @@ editing this document and `ALLOWED_ROOTS` in that test.
 |---|---|---|
 | `parser.error` | warning | Message rejected in lenient mode |
 | `parser.invalid_begin_string` | warning | Stream does not carry FIX |
+| `parser.invalid_body_length` | warning | Tag 9 was not a number |
+| `parser.body_length_mismatch` | warning | Tag 9 disagreed with the bytes it covers |
 | `parser.no_checksum` | warning | Message without a checksum |
 | `parser.invalid_checksum_format` | warning | Checksum field malformed |
 | `parser.checksum_mismatch` | warning | Checksum does not match the body |

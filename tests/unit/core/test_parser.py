@@ -1,6 +1,7 @@
 """Tests for FIXParser."""
 
 import pytest
+from structlog.testing import capture_logs
 
 from fixwire.core.constants import SOH
 from fixwire.core.message import FIXMessage
@@ -376,8 +377,8 @@ class TestFIXParserStrictMode:
 
     def test_strict_mode_rejects_message_without_msg_type(self):
         """Test strict mode rejects message missing MsgType (35)."""
-        # Arrange: Message with valid checksum but no MsgType
-        prefix = SOH.join(["8=FIX.4.4", "9=5"]).encode() + SOH.encode()
+        # Arrange: correctly framed, but no MsgType
+        prefix = SOH.join(["8=FIX.4.4", "9=0"]).encode() + SOH.encode()
         checksum = sum(prefix) % 256
         raw = prefix + f"10={checksum:03d}".encode() + SOH.encode()
 
@@ -537,6 +538,98 @@ class TestFIXParserEdgeCases:
         assert parsed[11] == original[11]
         assert parsed[55] == original[55]
         assert parsed[58] == original[58]
+
+
+class TestFIXParserBodyLength:
+    """BodyLength (9) must describe the body it precedes."""
+
+    BODY = (
+        "35=0\x0149=CLIENT\x0156=SERVER\x0134=1\x01"
+        "52=20231220-14:30:00.000\x01"
+    )
+
+    def _raw(self, declared: int) -> bytes:
+        """A message whose tag 9 says ``declared`` and whose checksum is right."""
+        prefix = f"8=FIX.4.4\x019={declared}\x01"
+        without_checksum = prefix + self.BODY
+        checksum = sum(without_checksum.encode()) % 256
+        return f"{without_checksum}10={checksum:03d}\x01".encode()
+
+    def test_correct_body_length_is_accepted(self):
+        """The ordinary case parses."""
+        # Arrange
+        parser = FIXParser()
+
+        # Act
+        messages = parser.parse(self._raw(len(self.BODY)))
+
+        # Assert
+        assert len(messages) == 1
+        assert messages[0].msg_type == "0"
+
+    def test_mismatch_is_rejected_in_strict_mode(self):
+        """Strict mode refuses a message that lies about its length."""
+        # Arrange
+        parser = FIXParser()
+
+        # Act & Assert
+        with pytest.raises(FIXParseError, match="BodyLength mismatch"):
+            parser.parse(self._raw(len(self.BODY) + 1))
+
+    def test_mismatch_is_logged_and_delivered_in_lenient_mode(self):
+        """Lenient mode names the defect but still yields the message."""
+        # Arrange
+        parser = FIXParser(ParserConfig(strict=False))
+
+        # Act
+        with capture_logs() as logs:
+            messages = parser.parse(self._raw(len(self.BODY) - 1))
+
+        # Assert
+        assert len(messages) == 1
+        assert any(e["event"] == "parser.body_length_mismatch" for e in logs)
+
+    def test_a_mismatch_does_not_desynchronise_the_next_message(self):
+        """The checksum still finds the boundary of the following message."""
+        # Arrange
+        parser = FIXParser(ParserConfig(strict=False))
+        stream = self._raw(len(self.BODY) + 5) + self._raw(len(self.BODY))
+
+        # Act
+        messages = parser.parse(stream)
+
+        # Assert
+        assert len(messages) == 2
+
+    def test_non_numeric_body_length_is_rejected_in_strict_mode(self):
+        """`9=not-a-number` is a parse error, not a crash."""
+        # Arrange
+        parser = FIXParser()
+        prefix = "8=FIX.4.4\x019=not-a-number\x01"
+        without_checksum = prefix + self.BODY
+        checksum = sum(without_checksum.encode()) % 256
+        raw = f"{without_checksum}10={checksum:03d}\x01".encode()
+
+        # Act & Assert
+        with pytest.raises(FIXParseError, match="Invalid BodyLength"):
+            parser.parse(raw)
+
+    def test_non_numeric_body_length_is_logged_in_lenient_mode(self):
+        """Lenient mode logs and keeps parsing."""
+        # Arrange
+        parser = FIXParser(ParserConfig(strict=False))
+        prefix = "8=FIX.4.4\x019=not-a-number\x01"
+        without_checksum = prefix + self.BODY
+        checksum = sum(without_checksum.encode()) % 256
+        raw = f"{without_checksum}10={checksum:03d}\x01".encode()
+
+        # Act
+        with capture_logs() as logs:
+            messages = parser.parse(raw)
+
+        # Assert
+        assert len(messages) == 1
+        assert any(e["event"] == "parser.invalid_body_length" for e in logs)
 
 
 class TestFIXParserConfig:

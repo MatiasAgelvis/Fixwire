@@ -44,7 +44,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | Area | Rows | Covered | Partial | Missing |
 |---|---:|---:|---:|---:|
-| Framing and checksum | 10 | 7 | 1 | 2 |
+| Framing and checksum | 10 | 8 | 1 | 1 |
 | Header and required fields | 4 | 3 | 1 | 0 |
 | Logon and session establishment | 8 | 4 | 2 | 2 |
 | Heartbeat and TestRequest | 6 | 5 | 0 | 1 |
@@ -53,7 +53,7 @@ behaviour changes, the row and its test change in the same commit.
 | Resend and GapFill | 11 | 9 | 0 | 2 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **43** | **6** | **7** |
+| **Total** | **56** | **44** | **6** | **6** |
 
 ---
 
@@ -63,7 +63,7 @@ behaviour changes, the row and its test change in the same commit.
 |---|---|---|---|
 | F-01 | BeginString is `FIX.4.4` | Partial | `core/test_parser.py::TestFIXParserStrictMode::test_strict_mode_rejects_invalid_begin_string` proves a non-`FIX.` prefix is rejected. The parser only checks the prefix on the parse path, so `FIX.4.2` also parses; version enforcement is missing. |
 | F-02 | Bytes before a message are skipped, not fatal | Covered | `core/test_parser.py::TestFIXParserBasic::test_parse_with_garbage_before` |
-| F-03 | BodyLength (9) matches the actual body span | Missing | Tag 9 is read as a delimiter flag but never compared to the bytes it covers. |
+| F-03 | BodyLength (9) matches the actual body span | Covered | `core/test_parser.py::TestFIXParserBodyLength::test_correct_body_length_is_accepted`, `core/test_parser.py::TestFIXParserBodyLength::test_mismatch_is_rejected_in_strict_mode`, `core/test_parser.py::TestFIXParserBodyLength::test_mismatch_is_logged_and_delivered_in_lenient_mode`, `core/test_parser.py::TestFIXParserBodyLength::test_a_mismatch_does_not_desynchronise_the_next_message`. Strict parse errors surface as a session teardown: `test_runner.py::TestFIXSessionRunnerReaderTask::test_reader_session_parse_failure_sets_error_status`. |
 | F-04 | CheckSum (10) is the last field and equals `sum(bytes) % 256` | Covered | `core/test_message.py::TestFIXMessageSerialization::test_serialize_checksum`, `core/test_parser.py::TestFIXParserChecksumValidation::test_checksum_valid` |
 | F-05 | A bad checksum is rejected in strict mode | Covered | `core/test_parser.py::TestFIXParserChecksumValidation::test_checksum_strict_invalid_raises` |
 | F-06 | Multiple messages in one read are parsed in order | Covered | `core/test_parser.py::TestFIXParserBasic::test_parse_multiple_messages`, `core/test_session.py::TestFIXSessionMessageHandling::test_multiple_messages_processed` |
@@ -165,39 +165,36 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **BodyLength verification (F-03).** Compare tag 9 with the byte span it
-   declares; a mismatch must not desynchronise the stream.
-   - Test: `test_body_length_mismatch_is_rejected`.
-2. **Duplicate Logon on a live connection (L-07).** Answer a second Logon with
+1. **Duplicate Logon on a live connection (L-07).** Answer a second Logon with
    a Logout naming the reason, as the user's 4.2 experience expects.
    - Test: `test_second_logon_on_a_live_session_is_rejected`.
-3. **Standard header order (F-09).** Emit 52 (and 43/122 on replays) in the
+2. **Standard header order (F-09).** Emit 52 (and 43/122 on replays) in the
    header position, before body tags. Affects every outbound message.
    - Test: `test_serialized_header_fields_are_in_spec_order`.
-4. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
+3. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
    Logon (and a Logout) until the session is established.
    - Test: `test_application_message_before_logon_is_not_dispatched`.
-5. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
+4. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
    counters when the peer's Logon carries 141=Y.
    - Test: `test_inbound_logon_with_reset_flag_resets_both_counters`.
-6. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
+5. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
    HeartBtInt=0 as "no heartbeats".
    - Tests: `test_rejects_nonzero_encrypt_method`,
      `test_zero_heartbeat_interval_disables_the_timer`.
-7. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
+6. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
    whose 122 is later than its 52; define 97 and document its semantics.
    - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
      `test_poss_resend_is_defined`.
-8. **Rejects for value and format errors (J-02).** A bad enum value or an
+7. **Rejects for value and format errors (J-02).** A bad enum value or an
    unparseable number should produce a Reject with the matching reason code
    instead of passing silently.
    - Tests: `test_bad_enum_value_produces_a_reject`,
      `test_unparseable_number_produces_a_reject`.
-9. **Application-message required fields (H-02).** Needs conditional rules
+8. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-10. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
-    a 4.2 stream; enforce and test the answer.
-    - Test: `test_begin_string_version_policy`.
+9. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+   a 4.2 stream; enforce and test the answer.
+   - Test: `test_begin_string_version_policy`.
