@@ -493,6 +493,39 @@ class TestFIXSessionHeartbeatSend:
         assert idle < 1.0
 
 
+class TestFIXSessionHeartbeatDisabled:
+    """HeartBtInt=0 means the peer asked for no heartbeats at all."""
+
+    @pytest.mark.asyncio
+    async def test_zero_interval_disables_peer_liveness(self, session):
+        """A silent peer is not probed when monitoring is off."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        session.config.heartbeat_interval = 0
+        session._state.last_received_time = utc_now() - timedelta(seconds=3600)
+
+        # Act
+        await session.check_peer_liveness()
+
+        # Assert
+        assert session._send_queue.empty()
+        assert session.status == SessionStatus.LOGGED_ON
+
+    @pytest.mark.asyncio
+    async def test_zero_interval_disables_idle_heartbeat(self, session):
+        """No keepalives are emitted either."""
+        # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        session.config.heartbeat_interval = 0
+        session._state.last_sent_time = utc_now() - timedelta(seconds=3600)
+
+        # Act
+        await session.send_heartbeat_if_idle()
+
+        # Assert
+        assert session._send_queue.empty()
+
+
 class TestFIXSessionSequenceNumbers:
     """Test sequence number management."""
 
@@ -1330,6 +1363,16 @@ class TestFIXSessionConfigValidation:
         """Same rule for the callback queue."""
         with pytest.raises(ValueError, match="callback_queue_size"):
             self._config(callback_queue_size=0)
+
+    def test_negative_heartbeat_interval_is_rejected(self):
+        """Zero means disabled; a negative interval is nonsense."""
+        # Act & Assert
+        with pytest.raises(ValueError, match="heartbeat_interval"):
+            SessionConfig(
+                sender_comp_id="CLIENT",
+                target_comp_id="SERVER",
+                heartbeat_interval=-1,
+            )
 
     def test_none_means_unbounded(self):
         """Opting out of the bound is explicit and visible."""
