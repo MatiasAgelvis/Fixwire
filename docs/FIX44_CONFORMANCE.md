@@ -147,7 +147,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | ID | Requirement | Status | Test |
 |---|---|---|---|
-| R-01 | The initiator opens the session; the acceptor answers | Covered | `test_runner.py::TestFIXSessionRunnerRole`, `test_server.py::TestFIXServerAccept::test_served_session_is_an_acceptor`, `integration/test_runner_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_websocket` |
+| R-01 | The initiator opens the session; the acceptor answers | Covered | `core/test_session.py::TestFIXSessionLogonByRole::test_initiator_consumes_a_logon_while_connecting`, `test_runner.py::TestFIXSessionRunnerRole`, `test_server.py::TestFIXServerAccept::test_served_session_is_an_acceptor`, `integration/test_runner_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_websocket` |
 | R-02 | A wrong-role lifecycle call fails before any side effect | Covered | `core/test_session.py::TestFIXSessionRole::test_acceptor_cannot_initiate_a_logon`, `test_runner.py::TestFIXSessionRunnerRole::test_connect_refuses_an_acceptor_before_opening_the_wire`, `test_runner.py::TestFIXSessionRunnerRole::test_accept_refuses_an_initiator_before_spawning_tasks` |
 | R-03 | At most one live session per identity | Covered | `test_server.py::TestFIXServerDuplicateLogon::test_duplicate_logon_is_rejected`, `test_server.py::TestFIXServerDuplicateLogon::test_distinct_identities_both_active` |
 

@@ -98,13 +98,14 @@ Prune either on append or on a timer, and expose the retention window in
 
 ## Session Correctness
 
-### [ ] Dispatch Logon by role, not by status
+### [x] Dispatch Logon by role, not by status
 
-`_handle_logon` infers the handshake step from `SessionStatus`. An initiator
-whose Logon response arrives while the session is still `CONNECTING` (a very
-fast peer, or an in-memory transport) would take the acceptor branch and
-send a second Logon. Dispatch on `config.role` instead, and update the
-tests that currently rely on the status-based acceptor branch.
+**Shipped:** `_handle_logon` dispatches on `config.role`: an initiator only
+consumes Logons, an acceptor only answers the first one. `connect()` and
+`_accept_logon()` no longer overwrite a status that an inbound Logon set
+while they were awaiting `send()`, so a fast peer cannot trigger a second
+Logon or a silent re-logon. Covered by `TestFIXSessionLogonByRole` in
+`tests/unit/core/test_session.py`.
 
 ## Session API Guards
 
