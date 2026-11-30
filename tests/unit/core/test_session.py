@@ -31,6 +31,17 @@ def session() -> FIXSession:
     return FIXSession(config)
 
 
+@pytest.fixture
+def acceptor_session() -> FIXSession:
+    """A session that answers the peer's Logon instead of opening one."""
+    config = SessionConfig(
+        sender_comp_id="CLIENT",
+        target_comp_id="SERVER",
+        role=SessionRole.ACCEPTOR,
+    )
+    return FIXSession(config)
+
+
 class TestFIXSessionCreation:
     """Test session creation and initialization."""
 
@@ -629,18 +640,18 @@ class TestFIXSessionLogonBaseline:
         assert session.get_next_expected_seq_num() == 43
 
     @pytest.mark.asyncio
-    async def test_acceptor_logon_sets_baseline(self, session):
+    async def test_acceptor_logon_sets_baseline(self, acceptor_session):
         """Acceptor: the peer's Logon establishes the baseline."""
         # Arrange: we are accepting an inbound Logon
         logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=7)
 
         # Act
-        await session.receive(logon.serialize())
+        await acceptor_session.receive(logon.serialize())
 
         # Assert: seq 7 consumed, so 8 is next expected
-        assert session.status == SessionStatus.LOGGED_ON
-        assert session._state.incoming_seq_num == 7
-        assert session.get_next_expected_seq_num() == 8
+        assert acceptor_session.status == SessionStatus.LOGGED_ON
+        assert acceptor_session._state.incoming_seq_num == 7
+        assert acceptor_session.get_next_expected_seq_num() == 8
 
 
 class TestFIXSessionResetSeqNumOnLogon:
@@ -670,6 +681,7 @@ class TestFIXSessionResetSeqNumOnLogon:
             SessionConfig(
                 sender_comp_id="SERVER",
                 target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
                 sequence_store=store,
             )
         )
@@ -698,6 +710,7 @@ class TestFIXSessionResetSeqNumOnLogon:
             SessionConfig(
                 sender_comp_id="SERVER",
                 target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
                 sequence_store=store,
             )
         )
@@ -720,6 +733,7 @@ class TestFIXSessionResetSeqNumOnLogon:
             SessionConfig(
                 sender_comp_id="SERVER",
                 target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
                 outbox=outbox,
             )
         )
@@ -756,6 +770,119 @@ class TestFIXSessionResetSeqNumOnLogon:
         assert await outbox.count(("CLIENT", "SERVER")) == 1
 
 
+class TestFIXSessionLogonByRole:
+    """Dispatch on role, never on the transient handshake status.
+
+    An initiator only consumes Logons, so it can never answer one with
+    another Logon. That is what makes a duplicate-Logon storm impossible.
+    """
+
+    @pytest.mark.asyncio
+    async def test_initiator_consumes_a_logon_while_connecting(self, session):
+        """A response that beats our own send must not be answered."""
+        # Arrange
+        session.status = SessionStatus.CONNECTING
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session._send_queue.empty()
+        assert session.get_next_expected_seq_num() == 2
+
+    @pytest.mark.asyncio
+    async def test_connect_keeps_a_logon_that_arrived_while_sending(self):
+        """The inbound Logon's status must not be overwritten by connect()."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(sender_comp_id="CLIENT", target_comp_id="SERVER")
+        )
+        peer_logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
+        original_send = session.send
+        delivered = False
+
+        async def send_then_deliver(msg: FIXMessage) -> None:
+            nonlocal delivered
+            await original_send(msg)
+            if msg.msg_type == MsgType.LOGON and not delivered:
+                delivered = True
+                await session.receive(peer_logon.serialize())
+
+        session.send = send_then_deliver  # type: ignore[method-assign]
+
+        # Act
+        await session.connect()
+
+        # Assert: still logged on, and only our own Logon was sent
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session._send_queue.qsize() == 1
+
+    @pytest.mark.asyncio
+    async def test_acceptor_refuses_a_logon_while_the_response_is_in_flight(
+        self, acceptor_session
+    ):
+        """The transient WAITING_LOGON window is not an initiator handshake."""
+        # Arrange: the response is being sent
+        acceptor_session.status = SessionStatus.WAITING_LOGON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
+
+        # Act
+        await acceptor_session.receive(logon.serialize())
+
+        # Assert
+        logout = acceptor_session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert acceptor_session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_acceptor_refuses_a_logon_after_logon(self, acceptor_session):
+        """The established-session case still applies to acceptors."""
+        # Arrange
+        acceptor_session.status = SessionStatus.LOGGED_ON
+        logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=2)
+
+        # Act
+        await acceptor_session.receive(logon.serialize())
+
+        # Assert
+        logout = acceptor_session._send_queue.get_nowait()
+        assert logout.msg_type == MsgType.LOGOUT
+        assert acceptor_session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_acceptor_does_not_log_on_after_a_duplicate(self):
+        """A duplicate during the response send must leave the session failed."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
+            )
+        )
+        first = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+        duplicate = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=2)
+        original_send = session.send
+        injected = False
+
+        async def send_then_duplicate(msg: FIXMessage) -> None:
+            nonlocal injected
+            await original_send(msg)
+            if msg.msg_type == MsgType.LOGON and not injected:
+                injected = True
+                await session.receive(duplicate.serialize())
+
+        session.send = send_then_duplicate  # type: ignore[method-assign]
+
+        # Act
+        await session.receive(first.serialize())
+
+        # Assert
+        assert session.status == SessionStatus.ERROR
+
+
 class TestFIXSessionLogonValues:
     """Logon field values must be ones this engine can honour."""
 
@@ -764,7 +891,11 @@ class TestFIXSessionLogonValues:
         """This engine cannot negotiate FIX-layer encryption."""
         # Arrange: the peer identity is not learned yet
         session = FIXSession(
-            SessionConfig(sender_comp_id="SERVER", target_comp_id="UNKNOWN")
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="UNKNOWN",
+                role=SessionRole.ACCEPTOR,
+            )
         )
         logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
         logon.set(Tags.ENCRYPT_METHOD, "1")
@@ -803,7 +934,11 @@ class TestFIXSessionLogonValues:
         """A non-numeric EncryptMethod is not silently read as zero."""
         # Arrange
         session = FIXSession(
-            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
+            )
         )
         logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
         logon.set(Tags.ENCRYPT_METHOD, "not-a-number")
@@ -821,7 +956,11 @@ class TestFIXSessionLogonValues:
         """The ordinary handshake still works."""
         # Arrange
         session = FIXSession(
-            SessionConfig(sender_comp_id="SERVER", target_comp_id="CLIENT")
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                role=SessionRole.ACCEPTOR,
+            )
         )
         logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
 
@@ -1029,46 +1168,46 @@ class TestFIXSessionLogonAdmission:
     """A validator can veto an inbound Logon before the session accepts it."""
 
     @pytest.mark.asyncio
-    async def test_validator_can_reject_logon(self, session):
+    async def test_validator_can_reject_logon(self, acceptor_session):
         """A rejecting validator queues a Logout and moves to ERROR."""
         # Arrange
-        session.on_logon_request(lambda msg: False)
+        acceptor_session.on_logon_request(lambda msg: False)
         logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
 
         # Act
-        await session.receive(logon.serialize())
+        await acceptor_session.receive(logon.serialize())
 
         # Assert
-        logout = session._send_queue.get_nowait()
+        logout = acceptor_session._send_queue.get_nowait()
         assert logout[35] == MsgType.LOGOUT
         assert "already logged on" in logout[58]
-        assert session.status == SessionStatus.ERROR
+        assert acceptor_session.status == SessionStatus.ERROR
 
     @pytest.mark.asyncio
-    async def test_validator_can_accept_logon(self, session):
+    async def test_validator_can_accept_logon(self, acceptor_session):
         """An accepting validator lets the session log on normally."""
         # Arrange
-        session.on_logon_request(lambda msg: True)
+        acceptor_session.on_logon_request(lambda msg: True)
         logon = FIXMessageFactory.create_logon("SERVER", "CLIENT", seq=1)
 
         # Act
-        await session.receive(logon.serialize())
+        await acceptor_session.receive(logon.serialize())
 
         # Assert
-        assert session.status == SessionStatus.LOGGED_ON
+        assert acceptor_session.status == SessionStatus.LOGGED_ON
 
     @pytest.mark.asyncio
-    async def test_rejection_logout_targets_the_peer(self, session):
+    async def test_rejection_logout_targets_the_peer(self, acceptor_session):
         """The rejection Logout is addressed to the peer's SenderCompID."""
         # Arrange
-        session.on_logon_request(lambda msg: False)
+        acceptor_session.on_logon_request(lambda msg: False)
         logon = FIXMessageFactory.create_logon("PEER01", "CLIENT", seq=1)
 
         # Act
-        await session.receive(logon.serialize())
+        await acceptor_session.receive(logon.serialize())
 
         # Assert: TargetCompID is the peer, not the configured placeholder
-        logout = session._send_queue.get_nowait()
+        logout = acceptor_session._send_queue.get_nowait()
         assert logout[56] == "PEER01"
 
 
