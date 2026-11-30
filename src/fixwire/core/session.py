@@ -690,6 +690,11 @@ class FIXSession:
         its MsgSeqNum: the next expected message is ``msg.sequence + 1``.
         A Logon on an established session is refused instead.
         """
+        encrypt_method = msg.get(Tags.ENCRYPT_METHOD)
+        if encrypt_method != "0":
+            await self._terminate_unsupported_logon(msg, encrypt_method)
+            return
+
         if self.status == SessionStatus.LOGGED_ON:
             await self._terminate_duplicate_logon(msg)
             return
@@ -757,6 +762,36 @@ class FIXSession:
             target=self.config.target_comp_id,
             seq=0,  # Will be set by send()
             text="Session already logged on",
+        )
+        await self.send(logout)
+        self.status = SessionStatus.ERROR
+
+    async def _terminate_unsupported_logon(
+        self, msg: FIXMessage, encrypt_method: str
+    ) -> None:
+        """Refuse a Logon whose EncryptMethod this engine cannot honour.
+
+        FIX-layer encryption is not supported, so only 0 (none) can be
+        negotiated. A session that cannot agree on encryption cannot log on.
+        """
+        if self.status in (
+            SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
+        ) and msg.sender:
+            # The handshake has not taught us the peer yet; answer the
+            # sender we just saw rather than the configured placeholder.
+            self.config.target_comp_id = msg.sender
+
+        shown = encrypt_method[:32]
+        logger.warning("session.logon_value_rejected",
+                       tag=int(Tags.ENCRYPT_METHOD),
+                       value=shown,
+                       sender=self.config.sender_comp_id,
+                       target=self.config.target_comp_id)
+        logout = FIXMessageFactory.create_logout(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=0,  # Will be set by send()
+            text=f"Unsupported EncryptMethod: {shown}",
         )
         await self.send(logout)
         self.status = SessionStatus.ERROR
