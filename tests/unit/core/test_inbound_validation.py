@@ -283,6 +283,115 @@ class TestPreLogonTraffic:
         assert session.status == SessionStatus.WAITING_LOGON
 
 
+class TestOrigSendingTime:
+    """OrigSendingTime (122) cannot be later than SendingTime (52)."""
+
+    @staticmethod
+    def _heartbeat(sent: str, orig: str) -> FIXMessage:
+        msg = _message(MsgType.HEARTBEAT)
+        msg.set(Tags.SENDING_TIME, sent)
+        msg.set(Tags.ORIG_SENDING_TIME, orig)
+        msg.set(Tags.POSS_DUP_FLAG, "Y")
+        return msg
+
+    @pytest.mark.asyncio
+    async def test_orig_sending_time_after_sending_time_is_rejected(self):
+        """A retransmission cannot originate in the future."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = self._heartbeat(
+            "20240101-12:00:01.000", "20240101-12:00:02.000"
+        )
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert received == []
+        [reject] = _drain(session)
+        assert reject.msg_type == MsgType.REJECT
+        assert reject.get(Tags.REF_TAG_ID) == str(Tags.ORIG_SENDING_TIME)
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "10"
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session.get_next_expected_seq_num() == 2
+
+    @pytest.mark.asyncio
+    async def test_orig_sending_time_before_sending_time_is_accepted(self):
+        """The normal retransmission is delivered."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = self._heartbeat(
+            "20240101-12:00:02.000", "20240101-12:00:01.000"
+        )
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert len(received) == 1
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
+    async def test_orig_sending_time_equal_is_accepted(self):
+        """The boundary is inclusive."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = self._heartbeat(
+            "20240101-12:00:01.000", "20240101-12:00:01.000"
+        )
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert len(received) == 1
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
+    async def test_malformed_orig_sending_time_is_rejected(self):
+        """An unparseable timestamp is a format error, not a comparison."""
+        # Arrange
+        session = _logged_on()
+        msg = self._heartbeat("20240101-12:00:01.000", "not-a-time")
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        [reject] = _drain(session)
+        assert reject.get(Tags.REF_TAG_ID) == str(Tags.ORIG_SENDING_TIME)
+        assert reject.get(Tags.SESSION_REJECT_REASON) == "6"
+
+
+class TestPossResend:
+    """PossResend (97) is a hint for the application, not the session."""
+
+    @pytest.mark.asyncio
+    async def test_poss_resend_is_exposed_to_the_application(self):
+        """The message is delivered with a new sequence number and the flag."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        msg = _message(
+            MsgType.NEW_ORDER_SINGLE, tags={int(Tags.POSS_RESEND): "Y"}
+        )
+
+        # Act
+        await session.receive(msg.serialize())
+
+        # Assert
+        assert len(received) == 1
+        assert received[0].poss_resend is True
+        assert _drain(session) == []
+
+
 class TestCompIDs:
     """The CompID pair is the session identity; a mismatch is not ours."""
 

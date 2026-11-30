@@ -6,6 +6,7 @@ import pytest
 
 from fixwire.core.constants import SOH
 from fixwire.core.message import FIXMessage
+from fixwire.core.tags import Tags
 
 
 class TestFIXMessageCreation:
@@ -619,6 +620,61 @@ class TestFIXMessagePropertiesExtended:
 
         # Act & Assert
         assert msg.reset_sequence_numbers is False
+
+    def test_orig_sending_time(self):
+        """OrigSendingTime (122) parses like SendingTime."""
+        # Arrange
+        msg = FIXMessage()
+        msg.set(Tags.ORIG_SENDING_TIME, "20231220-14:29:59.123")
+
+        # Act & Assert
+        assert msg.orig_sending_time == datetime(2023, 12, 20, 14, 29, 59, 123000)
+
+    def test_orig_sending_time_short_format(self):
+        """Seconds precision is accepted too."""
+        # Arrange
+        msg = FIXMessage()
+        msg.set(Tags.ORIG_SENDING_TIME, "20231220-14:29:59")
+
+        # Act & Assert
+        assert msg.orig_sending_time == datetime(2023, 12, 20, 14, 29, 59)
+
+    def test_orig_sending_time_missing(self):
+        """No tag means no timestamp."""
+        # Act & Assert
+        assert FIXMessage().orig_sending_time is None
+
+    def test_orig_sending_time_invalid(self):
+        """An unparseable value is None, not an exception."""
+        # Arrange
+        msg = FIXMessage()
+        msg.set(Tags.ORIG_SENDING_TIME, "not-a-time")
+
+        # Act & Assert
+        assert msg.orig_sending_time is None
+
+    def test_poss_resend(self):
+        """PossResend=Y is exposed to the application."""
+        # Arrange
+        msg = FIXMessage()
+        msg.set(Tags.POSS_RESEND, "Y")
+
+        # Act & Assert
+        assert msg.poss_resend is True
+
+    def test_poss_resend_false(self):
+        """Anything else, including absent, is not a resend."""
+        # Arrange
+        msg = FIXMessage()
+
+        # Act & Assert
+        assert msg.poss_resend is False
+
+        # Arrange
+        msg.set(Tags.POSS_RESEND, "N")
+
+        # Act & Assert
+        assert msg.poss_resend is False
 
     def test_begin_sequence_number(self):
         """Test begin_sequence_number property."""
