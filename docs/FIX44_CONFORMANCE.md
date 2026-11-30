@@ -52,8 +52,8 @@ behaviour changes, the row and its test change in the same commit.
 | Sequence numbers | 8 | 8 | 0 | 0 |
 | Resend and GapFill | 11 | 11 | 0 | 0 |
 | Roles | 3 | 3 | 0 | 0 |
-| Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **52** | **4** | **0** |
+| Reject | 2 | 1 | 1 | 0 |
+| **Total** | **56** | **53** | **3** | **0** |
 
 ---
 
@@ -155,7 +155,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | ID | Requirement | Status | Test |
 |---|---|---|---|
-| J-01 | A received Reject is logged without leaking its free text; the session survives | Partial | `core/test_redaction.py::TestRejectTextIsNotLogged::test_reject_text_is_omitted` proves logging and redaction. Session survival after a Reject is not asserted. |
+| J-01 | A received Reject is logged without leaking its free text; the session survives | Covered | `core/test_redaction.py::TestRejectTextIsNotLogged::test_reject_text_is_omitted` proves logging and redaction. `core/test_inbound_validation.py::TestSessionContinues::test_session_survives_an_inbound_reject` asserts the session stays `LOGGED_ON`, advances its baseline, and keeps dispatching. |
 | J-02 | The engine sends a Reject for session-level errors it can name | Partial | RequiredTagMissing and CompID problems are proven by `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` and `core/test_inbound_validation.py::TestCompIDs::test_message_for_another_target_is_rejected`. Value and format errors still terminate or pass silently. |
 
 ---
