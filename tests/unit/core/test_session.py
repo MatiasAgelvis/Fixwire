@@ -8,7 +8,9 @@ import pytest
 
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.message import FIXMessage
+from fixwire.core.outbox import InMemoryOutbox
 from fixwire.core.parser import ParserConfig
+from fixwire.core.sequence import InMemorySequenceStore, SequenceState
 from fixwire.core.session import (
     FIXSession,
     SessionConfig,
@@ -606,6 +608,119 @@ class TestFIXSessionLogonBaseline:
         assert session.status == SessionStatus.LOGGED_ON
         assert session._state.incoming_seq_num == 7
         assert session.get_next_expected_seq_num() == 8
+
+
+class TestFIXSessionResetSeqNumOnLogon:
+    """A peer's ResetSeqNumFlag (141=Y) restarts both sides at one."""
+
+    KEY = ("SERVER", "CLIENT")
+
+    @staticmethod
+    async def _seeded_store() -> InMemorySequenceStore:
+        store = InMemorySequenceStore()
+        await store.save(
+            SequenceState(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                outgoing=40,
+                incoming=50,
+            )
+        )
+        return store
+
+    @pytest.mark.asyncio
+    async def test_acceptor_resets_when_the_peer_asks(self):
+        """Persisted numbers are ignored; the new stream starts at 1."""
+        # Arrange
+        store = await self._seeded_store()
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                sequence_store=store,
+            )
+        )
+        logon = FIXMessageFactory.create_logon(
+            "CLIENT", "SERVER", seq=1, reset_seq_num=True
+        )
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        response = session._send_queue.get_nowait()
+        assert response.msg_type == MsgType.LOGON
+        assert response.sequence == 1
+        assert response.get(Tags.RESET_SEQ_NUM_FLAG) == "Y"
+        assert session.status == SessionStatus.LOGGED_ON
+        assert session.get_next_send_seq_num() == 2
+        assert session.get_next_expected_seq_num() == 2
+
+    @pytest.mark.asyncio
+    async def test_acceptor_keeps_persisted_numbers_without_the_flag(self):
+        """Continuity is preserved when the peer does not reset."""
+        # Arrange
+        store = await self._seeded_store()
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                sequence_store=store,
+            )
+        )
+        logon = FIXMessageFactory.create_logon("CLIENT", "SERVER", seq=1)
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert
+        response = session._send_queue.get_nowait()
+        assert response.sequence == 41
+        assert session.get_next_send_seq_num() == 42
+
+    @pytest.mark.asyncio
+    async def test_reset_clears_the_outbox(self):
+        """Old messages must not survive a reset and replay under new numbers."""
+        # Arrange
+        outbox = InMemoryOutbox()
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="CLIENT",
+                outbox=outbox,
+            )
+        )
+        await outbox.append(self.KEY, 5, b"stale")
+        logon = FIXMessageFactory.create_logon(
+            "CLIENT", "SERVER", seq=1, reset_seq_num=True
+        )
+
+        # Act
+        await session.receive(logon.serialize())
+
+        # Assert: only the Logon response remains
+        assert await outbox.count(self.KEY) == 1
+
+    @pytest.mark.asyncio
+    async def test_initiator_reset_clears_the_outbox(self):
+        """The initiating side gets the same clean slate."""
+        # Arrange
+        outbox = InMemoryOutbox()
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="CLIENT",
+                target_comp_id="SERVER",
+                reset_seq_num=True,
+                outbox=outbox,
+            )
+        )
+        await outbox.append(("CLIENT", "SERVER"), 5, b"stale")
+
+        # Act
+        await session.connect()
+
+        # Assert
+        assert await outbox.count(("CLIENT", "SERVER")) == 1
 
 
 class TestFIXSessionDuplicateLogon:
