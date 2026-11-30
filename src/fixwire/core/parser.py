@@ -215,7 +215,17 @@ class FIXParser:
             return 0, False
 
         if tag == 9:  # BodyLength
-            body_length = int(value)
+            try:
+                body_length = int(value)
+            except ValueError:
+                if self.config.strict:
+                    raise FIXParseError(
+                        f"Invalid BodyLength: {value!r}", raw=raw, tag=9
+                    ) from None
+                logger.warning("parser.invalid_body_length", raw=redact(raw[:50]))
+                body_length = 0
+            else:
+                self.validate_body_length(raw, body_length)
             msg[9] = value
             return body_length, True
 
@@ -434,6 +444,45 @@ class FIXParser:
             return False
 
         return True
+
+    def validate_body_length(self, raw: bytes, declared: int) -> bool:
+        """Check BodyLength (9) against the bytes it precedes.
+
+        The body runs from after the SOH that ends tag 9 up to the checksum
+        field. A mismatch is a protocol error but does not desynchronise the
+        stream, because the message boundaries were already located by
+        their checksum: strict mode raises, lenient mode logs and delivers.
+
+        Returns:
+            True when the declared length matches the actual span.
+
+        Raises:
+            FIXParseError: Strict mode and the length does not match.
+        """
+        soh = SOH.encode()
+        first = raw.find(soh)
+        second = raw.find(soh, first + 1) if first != -1 else -1
+        checksum = raw.rfind(b"10=")
+        if second == -1 or checksum <= second:
+            return False
+
+        actual = checksum - (second + 1)
+        if actual == declared:
+            return True
+
+        if self.config.strict:
+            raise FIXParseError(
+                f"BodyLength mismatch: declared {declared}, actual {actual}",
+                raw=raw,
+                tag=9,
+            )
+        logger.warning(
+            "parser.body_length_mismatch",
+            declared=declared,
+            actual=actual,
+            raw=redact(raw[:50]),
+        )
+        return False
 
     def validate_message(self, msg: FIXMessage) -> list[str]:
         """Validate a FIX message.
