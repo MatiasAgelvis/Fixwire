@@ -930,6 +930,7 @@ class TestFIXSessionMessageHandling:
     async def test_receive_heartbeat_clears_test_request(self, session):
         """Test that receiving heartbeat response clears test request state."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         session._state.test_request_id = "TEST-123"
 
         # Create heartbeat response using factory
@@ -949,6 +950,7 @@ class TestFIXSessionMessageHandling:
     async def test_test_request_sends_heartbeat_response(self, session):
         """Test that receiving TestRequest sends Heartbeat response."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         test_req_id = "REQ-001"
         test_request = FIXMessageFactory.create_test_request(
             sender="SERVER", target="CLIENT", seq=1, test_req_id=test_req_id
@@ -971,6 +973,7 @@ class TestFIXSessionMessageHandling:
     async def test_sequence_reset_updates_incoming_seq(self, session):
         """Test that receiving SequenceReset updates incoming sequence number."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         session._state.incoming_seq_num = 0
         new_seq_no = 51
 
@@ -1028,6 +1031,7 @@ class TestFIXSessionMessageHandling:
     async def test_on_message_callback_invoked(self, session):
         """Test that registered callback is called on receive."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         received_messages = []
 
         async def callback(msg):
@@ -1079,6 +1083,7 @@ class TestFIXSessionCallbackDispatch:
     async def test_dispatcher_replaces_inline_notification(self, session):
         """With a dispatcher, callbacks are not awaited on the receive path."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         inline: list[FIXMessage] = []
         dispatched: list[FIXMessage] = []
         session.on_message(inline.append)
@@ -1096,6 +1101,7 @@ class TestFIXSessionCallbackDispatch:
     async def test_inline_callbacks_still_run_without_a_dispatcher(self, session):
         """Standalone sessions keep the synchronous behaviour."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
         received: list[FIXMessage] = []
         session.on_message(received.append)
         heartbeat = FIXMessageFactory.create_heartbeat("SERVER", "CLIENT", seq=1)

@@ -683,6 +683,9 @@ class TestFIXSessionRunnerReaderTask:
         Heartbeat response from the peer should clear it.
         """
         # Arrange: set a known test_request_id on our side
+        session.status = SessionStatus.LOGGED_ON
+        session._state.last_received_time = utc_now()
+        session._state.last_sent_time = utc_now()
         session._state.test_request_id = "TEST-123"
 
         # Build a Heartbeat that echoes the test request id (tag 112)
@@ -709,6 +712,9 @@ class TestFIXSessionRunnerReaderTask:
         ordering by feeding two heartbeats with distinct test_req_ids and
         checking the session clears the first one before the second."""
         # Arrange
+        session.status = SessionStatus.LOGGED_ON
+        session._state.last_received_time = utc_now()
+        session._state.last_sent_time = utc_now()
         session._state.test_request_id = "FIRST"
         first = FIXMessageFactory.create_heartbeat(
             sender="SERVER", target="CLIENT", seq=1, test_req_id="FIRST"
