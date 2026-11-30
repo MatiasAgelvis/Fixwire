@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from fixwire.core.constants import SOH
-from fixwire.core.tags import Tags, get_tag_name
+from fixwire.core.tags import STANDARD_HEADER_ORDER, Tags, get_tag_name
 from fixwire.core.time import utc_now
 
 
@@ -176,6 +176,27 @@ class FIXMessage:
         """Get all tag values."""
         return list(self._tags.values())
 
+    def _body_items(self) -> list[tuple[int, str]]:
+        """Header fields in spec order, then body fields in insertion order.
+
+        Serialization must not depend on the order a caller happened to set
+        fields in: a Logon assigns SendingTime after EncryptMethod and
+        HeartBtInt, but ``52`` belongs in the header.
+        """
+        header_tags = set(STANDARD_HEADER_ORDER)
+        items = [
+            (tag, self._tags[tag])
+            for tag in STANDARD_HEADER_ORDER
+            if tag in self._tags
+        ]
+        items.extend(
+            (tag, value)
+            for tag, value in self._tags.items()
+            if tag not in header_tags
+            and tag not in (Tags.BEGIN_STRING, Tags.BODY_LENGTH, Tags.CHECKSUM)
+        )
+        return items
+
     def _build_body_bytes(self) -> bytearray:
         """Build message bytes without checksum field.
 
@@ -186,15 +207,10 @@ class FIXMessage:
         if Tags.SENDING_TIME not in self._tags:
             self.sending_time = utc_now()
 
-        # Build body (everything except BeginString, BodyLength, CheckSum)
-        body_parts = []
-        for tag, value in self._tags.items():
-            if tag in (Tags.BEGIN_STRING, Tags.BODY_LENGTH, Tags.CHECKSUM):
-                # Skip BeginString, BodyLength, and CheckSum tags
-                continue
-            body_parts.append(f"{tag}={value}{SOH}")
-
-        body = SOH.join(body_parts) + SOH
+        # Build the body: header fields first, then the rest in order.
+        body = "".join(
+            f"{tag}={value}{SOH}" for tag, value in self._body_items()
+        )
         body_bytes = body.encode("ascii")
         body_length = len(body_bytes)
 
@@ -225,14 +241,9 @@ class FIXMessage:
 
     def body_length(self) -> int:
         """Calculate body length for current message state."""
-        # Body is everything from tag 35 to before tag 10
-        body_parts = []
-        for tag, value in self._tags.items():
-            if tag in (Tags.BEGIN_STRING, Tags.BODY_LENGTH, Tags.CHECKSUM):
-                continue
-            body_parts.append(f"{tag}={value}{SOH}")
-
-        body = SOH.join(body_parts) + SOH
+        body = "".join(
+            f"{tag}={value}{SOH}" for tag, value in self._body_items()
+        )
         return len(body.encode("ascii"))
 
     def checksum(self) -> int:

@@ -44,7 +44,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | Area | Rows | Covered | Partial | Missing |
 |---|---:|---:|---:|---:|
-| Framing and checksum | 10 | 8 | 1 | 1 |
+| Framing and checksum | 10 | 9 | 1 | 0 |
 | Header and required fields | 4 | 3 | 1 | 0 |
 | Logon and session establishment | 8 | 5 | 2 | 1 |
 | Heartbeat and TestRequest | 6 | 5 | 0 | 1 |
@@ -53,7 +53,7 @@ behaviour changes, the row and its test change in the same commit.
 | Resend and GapFill | 11 | 9 | 0 | 2 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 0 | 2 | 0 |
-| **Total** | **56** | **45** | **6** | **5** |
+| **Total** | **56** | **46** | **6** | **4** |
 
 ---
 
@@ -69,7 +69,7 @@ behaviour changes, the row and its test change in the same commit.
 | F-06 | Multiple messages in one read are parsed in order | Covered | `core/test_parser.py::TestFIXParserBasic::test_parse_multiple_messages`, `core/test_session.py::TestFIXSessionMessageHandling::test_multiple_messages_processed` |
 | F-07 | An incomplete message is buffered, not dispatched | Covered | `core/test_parser.py::TestFIXParserBasic::test_parse_incomplete_message`, `test_chaos.py::TestDropMidMessage::test_partial_message_is_not_dispatched` |
 | F-08 | A new connection starts a new byte stream | Covered | `core/test_parser.py::TestFIXParserReset::test_reset_discards_a_partial_message`, `test_chaos.py::TestDropMidMessage::test_stale_bytes_do_not_survive_a_reconnect` |
-| F-09 | Standard header fields appear in standard order | Missing | Outbound messages append SendingTime (52) after body tags. A Logon serializes as `35,49,56,34,98,108,52`; 52 belongs before 98/108. |
+| F-09 | Standard header fields appear in standard order | Covered | `core/test_message.py::TestFIXMessageHeaderOrder::test_sending_time_is_placed_in_the_header`, `core/test_message.py::TestFIXMessageHeaderOrder::test_poss_dup_and_orig_sending_time_stay_in_the_header`, `core/test_message.py::TestFIXMessageHeaderOrder::test_body_fields_keep_their_insertion_order` |
 | F-10 | An oversized message cannot exhaust memory | Covered | `core/test_parser.py::TestFIXParserConfig::test_oversized_message_is_rejected_in_strict_mode`, `core/test_parser.py::TestFIXParserConfig::test_unterminated_message_cannot_grow_past_the_cap` |
 
 ## 2. Header and required fields
@@ -165,33 +165,30 @@ behaviour changes, the row and its test change in the same commit.
 Ordered by severity for a counterparty's view. Each item names the test that
 should exist when it is done.
 
-1. **Standard header order (F-09).** Emit 52 (and 43/122 on replays) in the
-   header position, before body tags. Affects every outbound message.
-   - Test: `test_serialized_header_fields_are_in_spec_order`.
-2. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
+1. **Inbound traffic before Logon (L-06).** Drop or reject anything but a
    Logon (and a Logout) until the session is established.
    - Test: `test_application_message_before_logon_is_not_dispatched`.
-3. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
+2. **ResetSeqNumFlag on inbound Logon (L-05).** Acting as acceptor, reset both
    counters when the peer's Logon carries 141=Y.
    - Test: `test_inbound_logon_with_reset_flag_resets_both_counters`.
-4. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
+3. **Logon value validation (L-04, HB-06).** Require EncryptMethod=0 and treat
    HeartBtInt=0 as "no heartbeats".
    - Tests: `test_rejects_nonzero_encrypt_method`,
      `test_zero_heartbeat_interval_disables_the_timer`.
-5. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
+4. **Inbound OrigSendingTime and PossResend (G-10, G-11).** Reject a duplicate
    whose 122 is later than its 52; define 97 and document its semantics.
    - Tests: `test_orig_sending_time_after_sending_time_is_rejected`,
      `test_poss_resend_is_defined`.
-6. **Rejects for value and format errors (J-02).** A bad enum value or an
+5. **Rejects for value and format errors (J-02).** A bad enum value or an
    unparseable number should produce a Reject with the matching reason code
    instead of passing silently.
    - Tests: `test_bad_enum_value_produces_a_reject`,
      `test_unparseable_number_produces_a_reject`.
-7. **Application-message required fields (H-02).** Needs conditional rules
+6. **Application-message required fields (H-02).** Needs conditional rules
    (OrderQty depends on OrdType, for example), so it belongs with the API
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-8. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
+7. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
    a 4.2 stream; enforce and test the answer.
    - Test: `test_begin_string_version_policy`.
