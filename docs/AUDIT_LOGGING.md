@@ -126,6 +126,7 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.logon_received` | info | Acceptor accepted a peer's Logon |
 | `session.logon_rejected` | warning | Admission policy refused a Logon |
 | `session.logon_value_rejected` | warning | Logon field value this engine cannot honour (`tag`, `value`) |
+| `session.begin_string_mismatch` | warning | Inbound BeginString (8) is not this session's version; Logout queued |
 | `session.duplicate_logon` | warning | A Logon arrived on an established session; Logout queued |
 | `session.pre_logon_message_dropped` | warning | Non-handshake message arrived before Logon |
 | `session.logout_complete` | info | Our Logout got a reply |
