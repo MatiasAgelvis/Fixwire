@@ -406,7 +406,13 @@ STANDARD_HEADER_ORDER: list[int] = [
 # Common header tags present in every FIX message
 HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]  # MsgType, Sender, Target, SeqNum, SendingTime
 
-# Required tags for message types (header + message-specific)
+# Required tags for message types (header + message-specific).
+#
+# Only the session-level rows are enforced, by
+# ``FIXSession._missing_required_tag``. The application rows below are
+# reference data for a future API layer: their requirements are conditional
+# (OrderQty depends on OrdType), and the session deliberately never reads
+# them. Moving one into enforcement would break a legal message.
 REQUIRED_TAGS: dict[str, list[int]] = {
     "0": HEADER_TAGS,  # Heartbeat
     "1": HEADER_TAGS + [112],  # TestRequest
