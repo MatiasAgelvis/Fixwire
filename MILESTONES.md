@@ -58,7 +58,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 | M3 | Resilience (reconnect, persistence, audit logging) | B | ✅ Done | Reconnect with jittered backoff, pluggable `SequenceStore`, write-ahead outbox, callback isolation, bounded queues, audit-log spec with enforcement, graceful shutdown. Bar B covered by `tests/unit/test_chaos.py`. Inbound queue deferred (`TODO.md`). |
 | M4 | Security (WSS, TLS, no-secret-in-logs) | B | ✅ Done | `TLSConfig` with verification on by default, mTLS both directions, `require_tls` admission, transports report security posture, credential redaction, review checklists in `docs/M4_REVIEW_CHECKLISTS.md`. WSS and mTLS round-trips pass in `tests/integration/test_tls.py`. Merged. |
 | M5 | Full resend (real replay, not just GapFill) | B | ✅ Done | Outbox replay: original MsgSeqNum with `PossDupFlag=Y`/`OrigSendingTime`, gap-fill over admin, pruned, and corrupt entries, atomic sequence-safe burst. Time-bounded pruning deferred (`TODO.md`). |
-| M6 | FIX 4.4 conformance & roles (accept + initiate) | **C** | 🚧 In progress | `SessionRole` + role-gated lifecycle, role-dispatched Logon (no duplicate-Logon race); session-layer validation complete through `OrigSendingTime`, `PossResend`, inbound value/format errors (reason 5 and 6), BeginString version policy, and the application-schema boundary. `docs/FIX44_CONFORMANCE.md`: **56 covered, 0 partial, 0 missing**. Flip to ✅ on merge. |
+| M6 | FIX 4.4 conformance & roles (accept + initiate) | **C** | ✅ Done | `SessionRole` + role-gated lifecycle, role-dispatched Logon (no duplicate-Logon race); session-layer validation complete through `OrigSendingTime`, `PossResend`, inbound value/format errors (reason 5 and 6), BeginString version policy, and the application-schema boundary. `docs/FIX44_CONFORMANCE.md`: **56 covered, 0 partial, 0 missing**. Tagged `M6` at the closing merge `ea99e35`. |
 | M7 | V1.0 release (packaging, docs, CI, signing) | C | [ ] Todo | Banking-installable wheel + Docker + signed releases |
 
 ---
@@ -338,6 +338,7 @@ These are deferred from V1.0 because they are **deployment concerns** that a ban
 - **`SPEC.md`** — protocol specification and architecture principles. Source of truth for **what** the engine does.
 - **`TODO.md`** — short-term backlog for the current sprint. Source of truth for **immediate** work.
 - **`docs/KNOWN_ISSUES.md`** — confirmed bugs and known debt. Source of truth for **what's broken or shaky**.
+- **`docs/MILESTONE_TAGGING.md`** — which commit each milestone tag points at, and the cutoff rule. Source of truth for **what `M<n>` means in git**.
 - **`docs/design/session-transport.md`** — architecture decision record for the M1 refactor. Source of truth for **why** the engine is shaped the way it is.
 - **`docs/FIX44_CONFORMANCE.md`** (planned) — M6 deliverable. Source of truth for **what spec we conform to and how it's proven**.
 
