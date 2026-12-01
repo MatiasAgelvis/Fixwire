@@ -872,6 +872,25 @@ class TestBeginStringPolicy:
         assert session.status == SessionStatus.ERROR
 
     @pytest.mark.asyncio
+    async def test_repeated_mismatches_get_one_answer(self):
+        """One read can hold many foreign messages; answer the stream once."""
+        # Arrange
+        session = _logged_on()
+        first = _as_version(
+            _message(MsgType.HEARTBEAT, seq=1).serialize(), "FIX.4.2"
+        )
+        second = _as_version(
+            _message(MsgType.HEARTBEAT, seq=2).serialize(), "FIX.4.2"
+        )
+
+        # Act
+        await session.receive(first + second)
+
+        # Assert
+        assert [msg.msg_type for msg in _drain(session)] == [MsgType.LOGOUT]
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
     async def test_the_sessions_own_version_is_accepted(self):
         """FIX.4.4 traffic is untouched by the version gate."""
         # Arrange
