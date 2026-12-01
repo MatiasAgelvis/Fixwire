@@ -953,6 +953,11 @@ class FIXSession:
         parser is tolerant on purpose, so the message is readable far
         enough to address that Logout to its sender.
         """
+        if self.status in (SessionStatus.ERROR, SessionStatus.WAITING_LOGOUT):
+            # One answer per stream: the connection is already closing, and
+            # a single read can carry many messages from the same dialect.
+            return
+
         if self.status in (
             SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
         ) and msg.sender:
