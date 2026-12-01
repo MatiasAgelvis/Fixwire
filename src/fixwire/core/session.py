@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from fixwire.core.constants import BEGIN_STRING
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.message import FIXMessage
 from fixwire.core.outbox import InMemoryOutbox, Outbox
@@ -433,6 +434,15 @@ class FIXSession:
         logger.debug("session.message_received",
                     msg_type=msg_type,
                     seq=msg.sequence)
+
+        # Version first. A message from another dialect may reuse these tag
+        # numbers for other meanings, so nothing else it says is trusted.
+        received_version = msg.get(Tags.BEGIN_STRING)
+        if received_version != BEGIN_STRING:
+            await self._terminate_incorrect_begin_string(
+                msg, received_version
+            )
+            return
 
         # The CompID pair is the session identity. Check it before the
         # sequence, because a misaddressed message must not consume a
@@ -929,6 +939,38 @@ class FIXSession:
             target=self.config.target_comp_id,
             seq=0,  # Will be set by send()
             text=f"Unsupported EncryptMethod: {shown}",
+        )
+        await self.send(logout)
+        self.status = SessionStatus.ERROR
+
+    async def _terminate_incorrect_begin_string(
+        self, msg: FIXMessage, received: str
+    ) -> None:
+        """End the session when the peer speaks another version.
+
+        A Reject presumes a shared vocabulary, and a version mismatch means
+        there is none: the answer is a Logout and a closed connection. The
+        parser is tolerant on purpose, so the message is readable far
+        enough to address that Logout to its sender.
+        """
+        if self.status in (
+            SessionStatus.DISCONNECTED, SessionStatus.CONNECTING
+        ) and msg.sender:
+            # The handshake has not taught us the peer yet; answer the
+            # sender we just saw rather than the configured placeholder.
+            self.config.target_comp_id = msg.sender
+
+        shown = received[:32]
+        logger.warning("session.begin_string_mismatch",
+                       received=shown,
+                       expected=BEGIN_STRING,
+                       sender=self.config.sender_comp_id,
+                       target=self.config.target_comp_id)
+        logout = FIXMessageFactory.create_logout(
+            sender=self.config.sender_comp_id,
+            target=self.config.target_comp_id,
+            seq=0,  # Will be set by send()
+            text=f"Incorrect BeginString: {shown}",
         )
         await self.send(logout)
         self.status = SessionStatus.ERROR
