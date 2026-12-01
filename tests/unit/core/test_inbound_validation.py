@@ -97,6 +97,32 @@ class TestRequiredTags:
         assert session.status == SessionStatus.LOGGED_ON
 
     @pytest.mark.asyncio
+    async def test_an_incomplete_application_message_passes_through(self):
+        """Application schemas are conditional, so the session stays out.
+
+        ``REQUIRED_TAGS`` lists fields for application types too, but the
+        session never reads them: without OrderType (40) there is no way to
+        know whether OrderQty (38) is required.
+        """
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        order = _message(
+            MsgType.NEW_ORDER_SINGLE,
+            tags={11: "ORD-1"},  # no 21, 55, 54, 38, 40
+        )
+
+        # Act
+        await session.receive(order.serialize())
+
+        # Assert
+        assert [msg.msg_type for msg in received] == [
+            MsgType.NEW_ORDER_SINGLE
+        ]
+        assert _drain(session) == []
+
+    @pytest.mark.asyncio
     async def test_logon_missing_a_required_tag_is_rejected(self):
         """An acceptor answers a malformed Logon addressed to the sender."""
         # Arrange: the peer identity is not known yet

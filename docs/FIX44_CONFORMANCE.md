@@ -45,7 +45,7 @@ behaviour changes, the row and its test change in the same commit.
 | Area | Rows | Covered | Partial | Missing |
 |---|---:|---:|---:|---:|
 | Framing and checksum | 10 | 10 | 0 | 0 |
-| Header and required fields | 4 | 3 | 1 | 0 |
+| Header and required fields | 4 | 4 | 0 | 0 |
 | Logon and session establishment | 8 | 8 | 0 | 0 |
 | Heartbeat and TestRequest | 6 | 6 | 0 | 0 |
 | Logout | 4 | 4 | 0 | 0 |
@@ -53,7 +53,7 @@ behaviour changes, the row and its test change in the same commit.
 | Resend and GapFill | 11 | 11 | 0 | 0 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 2 | 0 | 0 |
-| **Total** | **56** | **55** | **1** | **0** |
+| **Total** | **56** | **56** | **0** | **0** |
 
 ---
 
@@ -77,7 +77,7 @@ behaviour changes, the row and its test change in the same commit.
 | ID | Requirement | Status | Test |
 |---|---|---|---|
 | H-01 | Every message carries 35, 49, 56, 34, 52 and a 10 checksum | Covered | `core/test_parser.py::TestFIXParserStrictMode::test_strict_mode_rejects_message_without_msg_type` exercises the strict validator that checks the whole header set. |
-| H-02 | Message-specific required fields are enforced (`REQUIRED_TAGS`) | Partial | `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` proves session-level messages. Application schemas are conditional and belong to the API layer. |
+| H-02 | Message-specific required fields are enforced for session messages; application schemas are not the session's to enforce | Covered | Session rows are enforced: `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` and `core/test_inbound_validation.py::TestRequiredTags::test_logon_missing_a_required_tag_is_rejected`. Application rows in `REQUIRED_TAGS` are reference data: `core/test_inbound_validation.py::TestRequiredTags::test_an_incomplete_application_message_passes_through` shows an incomplete `NewOrderSingle` dispatched untouched, because the rules are conditional (OrderQty depends on OrdType) and belong to the API layer. |
 | H-03 | Inbound CompIDs match the configured session | Covered | `core/test_inbound_validation.py::TestCompIDs::test_message_for_another_target_is_rejected`, `core/test_inbound_validation.py::TestCompIDs::test_message_from_an_unexpected_sender_is_rejected` |
 | H-04 | Reject (3) carries RefSeqNum, RefTagID, RefMsgType, SessionRejectReason | Covered | `core/test_inbound_validation.py::TestRequiredTags::test_missing_required_tag_is_rejected` asserts all four fields on an engine-sent Reject. |
 
@@ -162,11 +162,15 @@ behaviour changes, the row and its test change in the same commit.
 
 ## Backlog produced by this matrix
 
-Ordered by severity for a counterparty's view. Each item names the test that
-should exist when it is done.
+No row is Partial or Missing. Two items surfaced while auditing the matrix
+that are not single spec requirements, so they are tracked where they
+belong:
 
-1. **Application-message required fields (H-02).** Needs conditional rules
-   (OrderQty depends on OrdType, for example), so it belongs with the API
-   layer rather than the session.
-   - Tests: `test_market_order_may_omit_order_qty`,
-     `test_limit_order_requires_order_qty`.
+- **Application schemas.** Conditional required fields and value domains
+  (an `OrdType` decides whether `OrderQty` is required) are the API layer's
+  job, not the session's. That layer does not exist yet: it is the gateway
+  milestone tracked under *Beyond V1.0* in `MILESTONES.md`, and
+  `REQUIRED_TAGS` already carries the reference rows it will need.
+- **Reconnect baseline.** On reconnect the peer's Logon MsgSeqNum becomes
+  the expected incoming number, so messages missed while disconnected are
+  never requested. See `docs/KNOWN_ISSUES.md` under Session › Recovery.
