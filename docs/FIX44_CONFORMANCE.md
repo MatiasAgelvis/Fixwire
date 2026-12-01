@@ -44,7 +44,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | Area | Rows | Covered | Partial | Missing |
 |---|---:|---:|---:|---:|
-| Framing and checksum | 10 | 9 | 1 | 0 |
+| Framing and checksum | 10 | 10 | 0 | 0 |
 | Header and required fields | 4 | 3 | 1 | 0 |
 | Logon and session establishment | 8 | 8 | 0 | 0 |
 | Heartbeat and TestRequest | 6 | 6 | 0 | 0 |
@@ -53,7 +53,7 @@ behaviour changes, the row and its test change in the same commit.
 | Resend and GapFill | 11 | 11 | 0 | 0 |
 | Roles | 3 | 3 | 0 | 0 |
 | Reject | 2 | 2 | 0 | 0 |
-| **Total** | **56** | **54** | **2** | **0** |
+| **Total** | **56** | **55** | **1** | **0** |
 
 ---
 
@@ -61,7 +61,7 @@ behaviour changes, the row and its test change in the same commit.
 
 | ID | Requirement | Status | Test |
 |---|---|---|---|
-| F-01 | BeginString is `FIX.4.4` | Partial | `core/test_parser.py::TestFIXParserStrictMode::test_strict_mode_rejects_invalid_begin_string` proves a non-`FIX.` prefix is rejected. The parser only checks the prefix on the parse path, so `FIX.4.2` also parses; version enforcement is missing. |
+| F-01 | BeginString is `FIX.4.4` | Covered | `core/test_parser.py::TestFIXParserStrictMode::test_strict_mode_rejects_invalid_begin_string` proves a non-`FIX.` prefix is rejected at framing. The session refuses any other version: `core/test_inbound_validation.py::TestBeginStringPolicy::test_a_foreign_version_ends_the_session` shows a `FIX.4.2` message answered with a Logout and `ERROR`, `core/test_inbound_validation.py::TestBeginStringPolicy::test_a_foreign_version_consumes_no_sequence_number` shows the gate runs before the sequence is adopted, and `core/test_inbound_validation.py::TestBeginStringPolicy::test_the_logout_is_addressed_to_the_peer_that_sent_it` covers the acceptor before it knows the peer. Policy: a 4.4 session speaks only `FIX.4.4`; the parser stays tolerant so the offending message is still readable enough to address that Logout. |
 | F-02 | Bytes before a message are skipped, not fatal | Covered | `core/test_parser.py::TestFIXParserBasic::test_parse_with_garbage_before` |
 | F-03 | BodyLength (9) matches the actual body span | Covered | `core/test_parser.py::TestFIXParserBodyLength::test_correct_body_length_is_accepted`, `core/test_parser.py::TestFIXParserBodyLength::test_mismatch_is_rejected_in_strict_mode`, `core/test_parser.py::TestFIXParserBodyLength::test_mismatch_is_logged_and_delivered_in_lenient_mode`, `core/test_parser.py::TestFIXParserBodyLength::test_a_mismatch_does_not_desynchronise_the_next_message`. Strict parse errors surface as a session teardown: `test_runner.py::TestFIXSessionRunnerReaderTask::test_reader_session_parse_failure_sets_error_status`. |
 | F-04 | CheckSum (10) is the last field and equals `sum(bytes) % 256` | Covered | `core/test_message.py::TestFIXMessageSerialization::test_serialize_checksum`, `core/test_parser.py::TestFIXParserChecksumValidation::test_checksum_valid` |
@@ -170,6 +170,3 @@ should exist when it is done.
    layer rather than the session.
    - Tests: `test_market_order_may_omit_order_qty`,
      `test_limit_order_requires_order_qty`.
-2. **BeginString version policy (F-01).** Decide whether a 4.4 engine accepts
-   a 4.2 stream; enforce and test the answer.
-   - Test: `test_begin_string_version_policy`.

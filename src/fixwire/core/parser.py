@@ -519,7 +519,10 @@ class FIXParser:
             if seq < 1:
                 errors.append(f"Invalid MsgSeqNum: {seq}")
 
-        # Validate BeginString
+        # Validate BeginString. The list is deliberately wider than the
+        # version a session accepts: parsing must succeed for a foreign
+        # version so the session can read its CompIDs and answer with a
+        # Logout. The version policy lives there, not here.
         if msg.has(8):
             begin_string = msg.get(8)
             if begin_string not in ("FIX.4.2", "FIX.4.4", "FIXT.1.1"):

@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from fixwire.core.constants import SOH
+from fixwire.core.constants import BEGIN_STRING, SOH
 from fixwire.core.tags import STANDARD_HEADER_ORDER, Tags, get_tag_name
 from fixwire.core.time import utc_now
 
@@ -224,7 +224,7 @@ class FIXMessage:
 
         # Build result with header
         result = bytearray()
-        result.extend(f"8=FIX.4.4{SOH}".encode("ascii"))
+        result.extend(f"8={BEGIN_STRING}{SOH}".encode("ascii"))
         result.extend(f"9={body_length}{SOH}".encode("ascii"))
         result.extend(body_bytes)
 

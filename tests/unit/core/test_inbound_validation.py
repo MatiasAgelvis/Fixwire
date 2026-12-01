@@ -11,9 +11,15 @@ OrdType, for example) and a static list cannot express them.
 
 import pytest
 
+from fixwire.core.constants import BEGIN_STRING, SOH
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.message import FIXMessage
-from fixwire.core.session import FIXSession, SessionConfig, SessionStatus
+from fixwire.core.session import (
+    FIXSession,
+    SessionConfig,
+    SessionRole,
+    SessionStatus,
+)
 from fixwire.core.tags import MsgType, SessionRejectReason, Tags
 
 
@@ -49,6 +55,19 @@ def _drain(session: FIXSession) -> list[FIXMessage]:
     while not session._send_queue.empty():
         messages.append(session._send_queue.get_nowait())
     return messages
+
+
+def _as_version(raw: bytes, version: str) -> bytes:
+    """Rewrite a serialized message to claim another BeginString (8).
+
+    Both values are seven characters, so BodyLength (9) still holds and
+    only the CheckSum (10) has to be recomputed over the new bytes.
+    """
+    body = raw.replace(
+        f"8={BEGIN_STRING}".encode(), f"8={version}".encode(), 1
+    )
+    body = body[: body.rfind(b"10=")]
+    return body + f"10={sum(body) % 256:03d}{SOH}".encode()
 
 
 class TestRequiredTags:
@@ -777,3 +796,112 @@ class TestFieldValues:
         assert _drain(session) == []
         assert session.status == SessionStatus.LOGGED_ON
         assert session.get_next_expected_seq_num() == 2
+
+
+class TestBeginStringPolicy:
+    """A session speaks one version; another one ends it.
+
+    The parser stays tolerant on purpose: the offending message still has
+    to be readable far enough to address a Logout to its sender.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_foreign_version_ends_the_session(self):
+        """A FIX.4.2 message is refused with a Logout, not a Reject."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+        heartbeat = _as_version(
+            _message(MsgType.HEARTBEAT, seq=1).serialize(), "FIX.4.2"
+        )
+
+        # Act
+        await session.receive(heartbeat)
+
+        # Assert
+        assert received == []
+        [logout] = _drain(session)
+        assert logout.msg_type == MsgType.LOGOUT
+        assert "FIX.4.2" in logout.text
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_a_foreign_version_consumes_no_sequence_number(self):
+        """The gate runs before the sequence is adopted or compared."""
+        # Arrange
+        session = _logged_on()
+        session._state.incoming_seq_num = 4  # expecting 5
+        heartbeat = _as_version(
+            _message(MsgType.HEARTBEAT, seq=5).serialize(), "FIX.4.2"
+        )
+
+        # Act
+        await session.receive(heartbeat)
+
+        # Assert
+        assert session.get_next_expected_seq_num() == 5
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_the_logout_is_addressed_to_the_peer_that_sent_it(self):
+        """An acceptor has not learned the peer yet; answer the sender."""
+        # Arrange
+        session = FIXSession(
+            SessionConfig(
+                sender_comp_id="SERVER",
+                target_comp_id="UNKNOWN",
+                role=SessionRole.ACCEPTOR,
+            )
+        )
+        logon = _as_version(
+            FIXMessageFactory.create_logon(
+                "CLIENT", "SERVER", seq=1
+            ).serialize(),
+            "FIX.4.2",
+        )
+
+        # Act
+        await session.receive(logon)
+
+        # Assert
+        [logout] = _drain(session)
+        assert logout.msg_type == MsgType.LOGOUT
+        assert logout.sender == "SERVER"
+        assert logout.target == "CLIENT"
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_repeated_mismatches_get_one_answer(self):
+        """One read can hold many foreign messages; answer the stream once."""
+        # Arrange
+        session = _logged_on()
+        first = _as_version(
+            _message(MsgType.HEARTBEAT, seq=1).serialize(), "FIX.4.2"
+        )
+        second = _as_version(
+            _message(MsgType.HEARTBEAT, seq=2).serialize(), "FIX.4.2"
+        )
+
+        # Act
+        await session.receive(first + second)
+
+        # Assert
+        assert [msg.msg_type for msg in _drain(session)] == [MsgType.LOGOUT]
+        assert session.status == SessionStatus.ERROR
+
+    @pytest.mark.asyncio
+    async def test_the_sessions_own_version_is_accepted(self):
+        """FIX.4.4 traffic is untouched by the version gate."""
+        # Arrange
+        session = _logged_on()
+        received: list[FIXMessage] = []
+        session.on_message(received.append)
+
+        # Act
+        await session.receive(_message(MsgType.HEARTBEAT).serialize())
+
+        # Assert
+        assert [msg.msg_type for msg in received] == [MsgType.HEARTBEAT]
+        assert session.status == SessionStatus.LOGGED_ON
+        assert _drain(session) == []
