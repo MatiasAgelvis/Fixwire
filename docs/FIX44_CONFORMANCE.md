@@ -12,8 +12,8 @@ initiator/acceptor roles.
 
 It does **not** cover application-message semantics (orders, executions,
 market data) — those belong to the API layer, not the session engine. It also
-excludes transport concerns (TLS, WebSocket), which are covered by M4 and are
-not part of FIX 4.4 itself.
+excludes transport concerns (TCP, TLS, WebSocket), which are covered by M4 and
+M7 and are not part of FIX 4.4 itself.
 
 ## How to read this
 

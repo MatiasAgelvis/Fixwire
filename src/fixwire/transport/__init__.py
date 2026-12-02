@@ -1,6 +1,11 @@
 """FIX Transport Layer - Protocol and implementations.
 
-Defines the transport interface and provides WebSocket/TCP implementations.
+``Transport`` is the seam between the engine and the wire. Implementations ship
+for WebSocket (client and acceptor) and for tests (in memory); FIX over TCP is
+the M7 counterparty transport.
+
+Framing is not this layer's job: transports move opaque bytes, and
+``FIXSession``'s parser frames them on SOH and BodyLength.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ class Transport(Protocol):
             async def send(self, data: bytes) -> None: ...
             async def receive(self) -> bytes: ...
 
-            session = FIXSession(config, transport=MyTransport())
+        runner = FIXSessionRunner(FIXSession(config), MyTransport())
     """
 
     async def connect(self) -> None:
