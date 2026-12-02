@@ -59,7 +59,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 | M4 | Security (WSS, TLS, no-secret-in-logs) | B | ✅ Done | `TLSConfig` with verification on by default, mTLS both directions, `require_tls` admission, transports report security posture, credential redaction, review checklists in `docs/M4_REVIEW_CHECKLISTS.md`. WSS and mTLS round-trips pass in `tests/integration/test_tls.py`. Merged. |
 | M5 | Full resend (real replay, not just GapFill) | B | ✅ Done | Outbox replay: original MsgSeqNum with `PossDupFlag=Y`/`OrigSendingTime`, gap-fill over admin, pruned, and corrupt entries, atomic sequence-safe burst. Time-bounded pruning deferred (`TODO.md`). |
 | M6 | FIX 4.4 conformance & roles (accept + initiate) | **C** | ✅ Done | `SessionRole` + role-gated lifecycle, role-dispatched Logon (no duplicate-Logon race); session-layer validation complete through `OrigSendingTime`, `PossResend`, inbound value/format errors (reason 5 and 6), BeginString version policy, and the application-schema boundary. `docs/FIX44_CONFORMANCE.md`: **56 covered, 0 partial, 0 missing**. Tagged `M6` at the closing merge `ea99e35`. |
-| M7 | V1.0 release (packaging, docs, CI, signing) | C | [ ] Todo | Banking-installable wheel + Docker + signed releases |
+| M7 | V1.0 release (TCP transport, packaging, docs, CI, signing) | C | 🚧 In progress | FIX-over-TCP first, because a counterparty must be able to connect to the shipped artifact; then banking-installable wheel + Docker + signed releases |
 
 ---
 
@@ -232,6 +232,11 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 
 **Scope:**
 
+#### Transports (before everything else)
+- **FIX over TCP, both directions.** `TcpTransport` (dial) plus a TCP listener that hands each accepted connection to `FIXServer.serve_connection()`. Reuses `TLSConfig` for TLS; `Transport.security` reports what was negotiated, never what was configured.
+- **Why first.** A counterparty connects over TCP. Until the shipped artifact accepts one, "a banking institution can install and run the engine" is untrue: the WebSocket-only stack is a message library, not a deployable FIX engine. Adding TCP after 1.0 would make an interoperability requirement look like a feature.
+- **Conformance rows.** TCP adds three requirements (partial reads, TLS over TCP, session over TCP end to end); each lands with its test, per the matrix rule that no row is scored without one.
+
 #### Packaging
 - **Wheel.** `pyproject.toml` cleanup; `pip install fixwire` works on Python 3.11+.
 - **Versioning policy** documented (`docs/VERSIONING.md`) following semver with a clear deprecation contract.
@@ -271,6 +276,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 - **V1.0 tag** on `main` after all sign-off criteria are ticked.
 
 **Deliverables:**
+- FIX-over-TCP support: a counterparty connects to the shipped artifact
 - Signed wheel on PyPI; signed multi-arch images on a container registry
 - SBOMs published alongside each release
 - Complete `docs/` set
@@ -290,6 +296,7 @@ V1.0 ships when **all** of the following hold:
 - [ ] Coverage on `src/fixwire/core/` and `src/fixwire/transport/` ≥ 95%
 - [ ] No open entries in `docs/KNOWN_ISSUES.md` under "Bugs" category
 - [ ] `docs/FIX44_CONFORMANCE.md` exists and every requirement row maps to a passing test name
+- [ ] An external FIX 4.4 client connects over TCP to the shipped artifact and completes Logon → Heartbeat → Logout, by hand rather than under pytest
 - [ ] All four tools (`ruff`, `mypy`, `pytest`, `uv-audit`) clean in CI
 - [ ] Signed wheel on PyPI; signed image on registry
 - [ ] Manual run-through of `INSTALL.md`, `OPERATIONS.md` on a fresh machine by someone other than the author

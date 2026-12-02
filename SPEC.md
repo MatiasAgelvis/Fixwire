@@ -7,7 +7,7 @@
 | Aspect | Decision |
 |--------|----------|
 | **FIX Version** | 4.4 (industry standard, production-ready) |
-| **Transport** | WebSocket (easy debugging, Docker-friendly) |
+| **Transport** | FIX over TCP/TLS for counterparties; WebSocket for internal and browser-facing tooling. Both ship in V1.0 |
 | **Language** | Python 3.11+ with async/await |
 | **Package Manager** | **uv** (fast, modern) |
 | **Tool Manager** | **mise** (Python, Node, etc.) |
@@ -155,18 +155,18 @@ Inbound: Transport → Parser → FIXMessage → Application
 
 #### 2. Transport Layer (`fixwire/transport/`)
 
-**Purpose**: WebSocket connection management, heartbeats, reconnection
+**Purpose**: Move FIX bytes over the wire. Framing, heartbeats, and reconnection live in `FIXSession` / `FIXSessionRunner`, not here.
 
 **Key Classes**:
-- `WebSocketServer`: Accepts client connections
-- `WebSocketClient`: Connects to market servers
-- `ConnectionManager`: Track active connections, health checks
-- `HeartbeatMonitor`: Detect stale connections
+- `Transport`: the six-member protocol every implementation honours (`connect`, `send`, `receive`, `close`, `is_connected`, `security`)
+- `TcpTransport` / `TcpServer` (M7): counterparty-facing FIX over TCP, with optional TLS via `TLSConfig`
+- `WebSocketTransport` / `WebSocketTransportAdapter` / `WebSocketServer`: FIX over WebSocket (plain or TLS), for internal and browser-facing tooling
+- `InMemoryTransport`: in-process transport for tests
+- `TransportSecurity`: how the bytes are actually protected, reported by the transport and trusted by admission policy
 
 **Protocol**:
-- Binary WebSocket frames for FIX messages
-- JSON control messages for session management
-- Automatic reconnection with exponential backoff
+- Transports move opaque bytes; the session's `FIXParser` frames on SOH and `BodyLength` and buffers partial reads
+- Reconnection with jittered backoff is a runner concern, not a transport concern
 
 #### 3. Client Component (`fixwire/client/`)
 
@@ -608,7 +608,7 @@ testpaths = ["tests"]
 ```
 Client                              Market
   │                                    │
-  │──── WebSocket Connect ────────────►│
+  │──── TCP connect (or WS) ──────────►│
   │                                    │
   │──── Logon (A) ────────────────────►│
   │                                    │
@@ -823,7 +823,7 @@ GET /health/ready   - Readiness probe (can serve traffic?)
 **Readiness Criteria:**
 - Database connection active
 - Redis connection active
-- WebSocket server listening
+- Transport listener accepting (TCP and/or WebSocket)
 - No critical errors in last 60 seconds
 
 ### Distributed Tracing (Future)
