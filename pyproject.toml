@@ -28,6 +28,9 @@ dependencies = [
     "tenacity>=8.2.0",
 ]
 
+[project.scripts]
+fixwire = "fixwire.cli:main"
+
 [project.optional-dependencies]
 dev = [
     # Testing

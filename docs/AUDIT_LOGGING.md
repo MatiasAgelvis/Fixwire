@@ -19,8 +19,8 @@ The library emits; **the application decides where events go.** Call
 <component>[.<subcomponent>].<event>
 ```
 
-- `component` — one of `session`, `runner`, `server`, `transport`, `parser`.
-  A new component is a change to this document.
+- `component` — one of `session`, `runner`, `server`, `transport`, `parser`,
+  `shutdown`, `cli`. A new component is a change to this document.
 - `subcomponent` — optional, one level, for implementations. `transport.ws.*`
   and `transport.tcp.*` use it.
 - `event` — `snake_case`, past tense where it describes something that
@@ -215,6 +215,13 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `transport.tcp.server_stopped` | info | Listener stopped |
 | `transport.tcp.close_error` | warning | Close raised |
 | `transport.tcp.handler_error` | warning | A connection handler raised; the listener survives |
+
+### `cli.*`
+
+| Event | Level | Meaning |
+|---|---|---|
+| `cli.serving` | info | Configuration accepted and the listener is up (`listener`, `security`) |
+| `cli.stopping` | info | Signal received; sessions are logging out and the listener is closing |
 
 ### `parser.*`
 
