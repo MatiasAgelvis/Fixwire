@@ -54,6 +54,9 @@ packages = ["src/fixwire"]
 [tool.ruff]
 target-version = "py311"
 line-length = 88
+# Where first-party packages live. ``examples`` is on the list so its local
+# ``common`` module is classified as ours rather than as a third party.
+src = ["src", "examples"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B"]

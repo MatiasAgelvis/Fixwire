@@ -20,7 +20,11 @@ from fixwire.transport.tcp import (
     TcpTransport,
     TcpTransportAdapter,
 )
-from fixwire.transport.websocket import WebSocketTransport
+from fixwire.transport.websocket import (
+    WebSocketServer,
+    WebSocketTransport,
+    WebSocketTransportAdapter,
+)
 
 __all__ = [
     "Transport",
@@ -29,7 +33,9 @@ __all__ = [
     "TcpServer",
     "TcpTransport",
     "TcpTransportAdapter",
+    "WebSocketServer",
     "WebSocketTransport",
+    "WebSocketTransportAdapter",
 ]
 
 
