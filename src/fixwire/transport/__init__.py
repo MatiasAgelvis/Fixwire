@@ -1,8 +1,9 @@
 """FIX Transport Layer - Protocol and implementations.
 
-``Transport`` is the seam between the engine and the wire. Implementations ship
-for WebSocket (client and acceptor) and for tests (in memory); FIX over TCP is
-the M7 counterparty transport.
+``Transport`` is the seam between the engine and the wire. Implementations
+ship for TCP (the counterparty transport, with optional TLS), WebSocket
+(client and acceptor, for internal and browser-facing tooling), and for tests
+(in memory).
 
 Framing is not this layer's job: transports move opaque bytes, and
 ``FIXSession``'s parser frames them on SOH and BodyLength.
@@ -14,12 +15,20 @@ from typing import Protocol
 
 from fixwire.transport.memory import InMemoryTransport
 from fixwire.transport.security import TransportSecurity
+from fixwire.transport.tcp import (
+    TcpServer,
+    TcpTransport,
+    TcpTransportAdapter,
+)
 from fixwire.transport.websocket import WebSocketTransport
 
 __all__ = [
     "Transport",
     "TransportSecurity",
     "InMemoryTransport",
+    "TcpServer",
+    "TcpTransport",
+    "TcpTransportAdapter",
     "WebSocketTransport",
 ]
 
