@@ -1,0 +1,264 @@
+"""Operator-facing configuration.
+
+One TOML file, environment overrides, validated once at startup. The
+precedence is fixed and boring on purpose:
+
+    defaults  <  file  <  environment  <  command-line flags
+
+Environment keys mirror the file with ``__`` between levels, so
+``FIXWIRE_SESSION__SENDER_COMP_ID`` sets ``session.sender_comp_id``.
+
+The models here are the operator's view. They are converted to the engine's
+dataclasses at the edge (``session_config``, ``server_config``,
+``tls_config``), so the engine never depends on pydantic.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from fixwire.core.session import SessionConfig, SessionRole
+from fixwire.server import ServerConfig
+from fixwire.transport.tls import TLSConfig
+
+ENV_PREFIX = "FIXWIRE_"
+
+LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+
+
+class ConfigError(Exception):
+    """The configuration cannot be used. The message is operator-facing."""
+
+
+class LogSettings(BaseModel):
+    """Logging output."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: str = "INFO"
+    # Not ``json``: pydantic warns because BaseModel already has that name.
+    json_output: bool = False
+
+    @field_validator("level")
+    @classmethod
+    def _known_level(cls, value: str) -> str:
+        level = value.upper()
+        if level not in LOG_LEVELS:
+            raise ValueError(
+                f"unknown level {value!r}; use one of {', '.join(LOG_LEVELS)}"
+            )
+        return level
+
+
+class TLSSettings(BaseModel):
+    """Where the certificates live. Verification is never configurable."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ca_file: Path | None = None
+    cert_file: Path | None = None
+    key_file: Path | None = None
+    require_client_cert: bool = False
+
+
+class TransportSettings(BaseModel):
+    """Which wire to listen on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["tcp", "ws"] = "tcp"
+    host: str = "0.0.0.0"
+    port: int = Field(default=9876, ge=1, le=65535)
+    tls: TLSSettings | None = None
+
+
+class SessionSettings(BaseModel):
+    """Per-session tuning. Identities have no defaults on purpose."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sender_comp_id: str = Field(min_length=1)
+    target_comp_id: str = Field(min_length=1)
+    heartbeat_interval: int = Field(default=30, ge=0)
+    logon_timeout: int = Field(default=10, ge=1)
+    logout_timeout: int = Field(default=10, ge=1)
+    max_retries: int = Field(default=3, ge=1)
+    retry_delay: float = Field(default=1.0, gt=0)
+    send_queue_size: int | None = Field(default=10_000, ge=1)
+    callback_queue_size: int | None = Field(default=10_000, ge=1)
+    reset_seq_num: bool = False
+
+
+class ServerSettings(BaseModel):
+    """Admission policy for the acceptor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_sessions: int = Field(default=100, ge=1)
+    require_tls: bool = True
+
+
+class AppConfig(BaseModel):
+    """The whole configuration, as an operator writes it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    log: LogSettings = Field(default_factory=LogSettings)
+    transport: TransportSettings = Field(default_factory=TransportSettings)
+    session: SessionSettings
+    server: ServerSettings = Field(default_factory=ServerSettings)
+
+    @model_validator(mode="after")
+    def _tls_is_configured_when_required(self) -> AppConfig:
+        """Refuse a configuration that would reject every connection.
+
+        ``require_tls`` defaults to on, so a plaintext deployment must say
+        so. Catching the contradiction here turns a silent refusal at
+        connect time into a startup error an operator can read.
+        """
+        if self.server.require_tls and self.transport.tls is None:
+            raise ValueError(
+                "server.require_tls is true but transport.tls is not "
+                "configured: every connection would be refused. Set "
+                "require_tls = false for a plaintext deployment."
+            )
+        return self
+
+    # --- Engine dataclasses ---
+
+    def tls_config(self, *, server_side: bool) -> TLSConfig | None:
+        """Build the engine's TLS settings, or ``None`` for plaintext."""
+        tls = self.transport.tls
+        if tls is None:
+            return None
+        return TLSConfig(
+            ca_file=tls.ca_file,
+            cert_file=tls.cert_file,
+            key_file=tls.key_file,
+            verify=True,
+            server_side=server_side,
+            require_client_cert=tls.require_client_cert,
+        )
+
+    def session_config(self, role: SessionRole) -> SessionConfig:
+        """Build a fresh session config for one connection."""
+        session = self.session
+        return SessionConfig(
+            sender_comp_id=session.sender_comp_id,
+            target_comp_id=session.target_comp_id,
+            role=role,
+            heartbeat_interval=session.heartbeat_interval,
+            logon_timeout=session.logon_timeout,
+            logout_timeout=session.logout_timeout,
+            reset_seq_num=session.reset_seq_num,
+            max_retries=session.max_retries,
+            retry_delay=session.retry_delay,
+            send_queue_size=session.send_queue_size,
+            callback_queue_size=session.callback_queue_size,
+        )
+
+    def server_config(self) -> ServerConfig:
+        """Build the engine's server settings."""
+        return ServerConfig(
+            max_sessions=self.server.max_sessions,
+            require_tls=self.server.require_tls,
+        )
+
+
+def load_config(
+    path: Path | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> AppConfig:
+    """Load, merge and validate the configuration.
+
+    Args:
+        path: TOML file to read. ``None`` starts from defaults and the
+            environment only.
+        environ: Environment to read overrides from; ``os.environ`` when
+            omitted. Tests pass a mapping.
+
+    Raises:
+        ConfigError: The file is unreadable or malformed, or the merged
+            result is invalid. The message names the offending keys.
+    """
+    data: dict[str, Any] = {}
+    if path is not None:
+        data = _read_toml(path)
+
+    environment = environ if environ is not None else os.environ
+    merged = _deep_merge(data, _environment_layer(environment))
+    try:
+        return AppConfig.model_validate(merged)
+    except ValidationError as error:
+        raise ConfigError(format_validation_error(error)) from error
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError as error:
+        raise ConfigError(f"config file not found: {path}") from error
+    except IsADirectoryError as error:
+        raise ConfigError(f"config path is a directory: {path}") from error
+    except OSError as error:
+        raise ConfigError(f"cannot read {path}: {error}") from error
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path} is not valid TOML: {error}") from error
+
+
+def _environment_layer(environ: Mapping[str, str]) -> dict[str, Any]:
+    """Turn ``FIXWIRE_A__B=v`` entries into ``{"a": {"b": "v"}}``."""
+    layer: dict[str, Any] = {}
+    for key, value in environ.items():
+        if not key.startswith(ENV_PREFIX):
+            continue
+        parts = [part.lower() for part in key[len(ENV_PREFIX):].split("__")]
+        if not all(parts):
+            continue
+        node = layer
+        for part in parts[:-1]:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                node[part] = child
+            node = child
+        node[parts[-1]] = value
+    return layer
+
+
+def _deep_merge(
+    base: Mapping[str, Any], override: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Merge ``override`` onto ``base``, recursing into tables."""
+    merged = dict(base)
+    for key, value in override.items():
+        current = merged.get(key)
+        if isinstance(current, Mapping) and isinstance(value, Mapping):
+            merged[key] = _deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def format_validation_error(error: ValidationError) -> str:
+    """One line per problem, prefixed by the dotted path that caused it."""
+    lines = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item["loc"]) or "<root>"
+        lines.append(f"{location}: {item['msg']}")
+    return "invalid configuration:\n  " + "\n  ".join(lines)

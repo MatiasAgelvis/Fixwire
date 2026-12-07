@@ -1,0 +1,223 @@
+"""The ``fixwire`` command line.
+
+Two verbs:
+
+- ``check`` loads and validates the configuration and prints what ``serve``
+  would actually use.
+- ``serve`` runs an acceptor until SIGINT or SIGTERM.
+
+Exit codes: 0 success, 2 configuration error, 1 runtime failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+import logging
+import signal
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import structlog
+from pydantic import ValidationError
+
+from fixwire.config import (
+    LOG_LEVELS,
+    AppConfig,
+    ConfigError,
+    format_validation_error,
+    load_config,
+)
+from fixwire.core.session import SessionRole
+from fixwire.logging import configure_logging
+from fixwire.server import FIXServer
+from fixwire.transport import TcpServer, Transport
+from fixwire.transport.tls import TLSError, build_ssl_context
+from fixwire.transport.websocket import (
+    WebSocketServer,
+    WebSocketTransportAdapter,
+)
+
+logger = structlog.get_logger()
+
+EXIT_OK = 0
+EXIT_CONFIG_ERROR = 2
+
+TransportHandler = Callable[[Transport], Awaitable[None]]
+
+
+def _common_parser() -> argparse.ArgumentParser:
+    """Flags shared by every verb: they beat the file and the environment."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", type=Path, default=None, metavar="PATH",
+                        help="TOML configuration file")
+    common.add_argument("--transport", choices=("tcp", "ws"), default=None,
+                        help="Wire to use (overrides the file)")
+    common.add_argument("--host", default=None, help="Listen address")
+    common.add_argument("--port", type=int, default=None, help="Listen port")
+    common.add_argument("--log-level", choices=LOG_LEVELS, default=None)
+    # None when absent, so the flag can only turn JSON on, never off.
+    common.add_argument("--log-json", action="store_true", default=None,
+                        help="Log JSON instead of the console renderer")
+    return common
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser (also used by the tests)."""
+    common = _common_parser()
+    parser = argparse.ArgumentParser(
+        prog="fixwire", description="FIX 4.4 session engine"
+    )
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands.add_parser(
+        "check",
+        parents=[common],
+        help="Validate the configuration and print it",
+    )
+    subcommands.add_parser(
+        "serve",
+        parents=[common],
+        help="Run an acceptor until interrupted",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for ``fixwire`` and ``python -m fixwire``."""
+    args = build_parser().parse_args(argv)
+
+    try:
+        config = _load(args)
+    except ConfigError as error:
+        print(f"fixwire: {error}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+
+    if args.command == "check":
+        try:
+            resolved = _resolved(config)
+        except ConfigError as error:
+            print(f"fixwire: {error}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        print(json.dumps(resolved, indent=2))
+        return EXIT_OK
+
+    configure_logging(level=getattr(logging, config.log.level),
+                      json=config.log.json_output)
+    try:
+        asyncio.run(_serve(config))
+    except KeyboardInterrupt:
+        # Platforms without signal handlers land here instead of on the
+        # graceful path; the listener and the server still stop.
+        pass
+    return EXIT_OK
+
+
+def _load(args: argparse.Namespace) -> AppConfig:
+    return _apply_overrides(load_config(args.config), args)
+
+
+def _apply_overrides(
+    config: AppConfig, args: argparse.Namespace
+) -> AppConfig:
+    """Apply flags, then re-validate so a bad flag fails like a bad file."""
+    data = config.model_dump(mode="python")
+    transport = data["transport"]
+    if args.transport is not None:
+        transport["kind"] = args.transport
+    if args.host is not None:
+        transport["host"] = args.host
+    if args.port is not None:
+        transport["port"] = args.port
+    log = data["log"]
+    if args.log_level is not None:
+        log["level"] = args.log_level
+    if args.log_json is not None:
+        log["json_output"] = args.log_json
+
+    try:
+        return AppConfig.model_validate(data)
+    except ValidationError as error:
+        raise ConfigError(format_validation_error(error)) from error
+
+
+def _resolved(config: AppConfig) -> dict[str, Any]:
+    """What ``serve`` would use, including what the configuration implies."""
+    transport = config.transport
+    security = "plaintext"
+    tls = config.tls_config(server_side=True)
+    if tls is not None:
+        # Building the context here is the preflight: a missing certificate
+        # or a contradictory pair fails now, not at the first handshake.
+        try:
+            build_ssl_context(tls)
+        except TLSError as error:
+            raise ConfigError(f"transport.tls: {error}") from error
+        security = "tls"
+
+    return {
+        "transport": {
+            **transport.model_dump(mode="json"),
+            "listener": f"{transport.kind}://{transport.host}:{transport.port}",
+        },
+        "session": config.session.model_dump(mode="json"),
+        "server": config.server.model_dump(mode="json"),
+        "log": config.log.model_dump(mode="json"),
+        "effective": {
+            "role": SessionRole.ACCEPTOR.value,
+            "security": security,
+        },
+    }
+
+
+async def _serve(config: AppConfig) -> None:
+    """Run the acceptor until a signal arrives."""
+    fix_server = FIXServer(
+        lambda: config.session_config(SessionRole.ACCEPTOR),
+        config.server_config(),
+    )
+    listener = await _start_listener(config, fix_server.serve_connection)
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+
+    transport = config.transport
+    logger.info("cli.serving",
+                listener=f"{transport.kind}://{transport.host}:{transport.port}",
+                security="tls" if transport.tls is not None else "plaintext")
+
+    await stop.wait()
+    logger.info("cli.stopping")
+    await listener.stop()
+    await fix_server.stop(timeout=float(config.session.logout_timeout))
+
+
+async def _start_listener(
+    config: AppConfig, handler: TransportHandler
+) -> TcpServer | WebSocketServer:
+    """Build and start the listener the configuration asks for."""
+    transport = config.transport
+    tls = config.tls_config(server_side=True)
+
+    if transport.kind == "tcp":
+        tcp = TcpServer(host=transport.host, port=transport.port, tls=tls)
+        tcp.on_connection(handler)
+        await tcp.start()
+        return tcp
+
+    ws = WebSocketServer(host=transport.host, port=transport.port, tls=tls)
+    ws.on_connection(
+        lambda connection: handler(WebSocketTransportAdapter(connection))
+    )
+    await ws.start()
+    return ws
+
+
+if __name__ == "__main__":
+    sys.exit(main())
