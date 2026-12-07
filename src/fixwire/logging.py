@@ -8,6 +8,7 @@ event taxonomy and level meanings.
 from __future__ import annotations
 
 import logging
+import sys
 
 import structlog
 
@@ -28,7 +29,7 @@ def configure_logging(*, level: int = logging.INFO, json: bool = False) -> None:
     renderer = (
         structlog.processors.JSONRenderer()
         if json
-        else structlog.dev.ConsoleRenderer()
+        else structlog.dev.ConsoleRenderer(colors=sys.stdout.isatty())
     )
     structlog.configure(
         processors=[
