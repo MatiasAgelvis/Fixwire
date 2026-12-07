@@ -33,6 +33,7 @@ from fixwire.config import (
     load_config,
 )
 from fixwire.core.session import SessionRole
+from fixwire.health import HealthReport, HealthServer
 from fixwire.logging import configure_logging
 from fixwire.server import FIXServer
 from fixwire.transport import TcpServer, Transport
@@ -165,6 +166,14 @@ def _resolved(config: AppConfig) -> dict[str, Any]:
         },
         "session": config.session.model_dump(mode="json"),
         "server": config.server.model_dump(mode="json"),
+        "health": (
+            {
+                "enabled": True,
+                "endpoint": f"http://{config.health.host}:{config.health.port}",
+            }
+            if config.health.enabled
+            else {"enabled": False}
+        ),
         "log": config.log.model_dump(mode="json"),
         "effective": {
             "role": SessionRole.ACCEPTOR.value,
@@ -180,6 +189,7 @@ async def _serve(config: AppConfig) -> None:
         config.server_config(),
     )
     listener = await _start_listener(config, fix_server.serve_connection)
+    health = await _start_health(config, listener, fix_server)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -188,12 +198,20 @@ async def _serve(config: AppConfig) -> None:
             loop.add_signal_handler(sig, stop.set)
 
     transport = config.transport
+    health_endpoint = (
+        f"http://{config.health.host}:{health.port}" if health else None
+    )
     logger.info("cli.serving",
                 listener=f"{transport.kind}://{transport.host}:{transport.port}",
-                security="tls" if transport.tls is not None else "plaintext")
+                security="tls" if transport.tls is not None else "plaintext",
+                health=health_endpoint)
 
     await stop.wait()
     logger.info("cli.stopping")
+    # Probes go first: an orchestrator should stop routing before the
+    # listener drains.
+    if health is not None:
+        await health.stop()
     await listener.stop()
     await fix_server.stop(timeout=float(config.session.logout_timeout))
 
@@ -217,6 +235,39 @@ async def _start_listener(
     )
     await ws.start()
     return ws
+
+
+async def _start_health(
+    config: AppConfig,
+    listener: TcpServer | WebSocketServer,
+    fix_server: FIXServer,
+) -> HealthServer | None:
+    """Start the probe listener, unless the configuration turns it off."""
+    if not config.health.enabled:
+        return None
+
+    transport = config.transport
+
+    def report() -> HealthReport:
+        running = listener.is_running
+        return HealthReport(
+            ready=running,
+            details={
+                "listener": (
+                    f"{transport.kind}://{transport.host}:{transport.port}"
+                ),
+                "listener_running": running,
+                "sessions": fix_server.session_count,
+            },
+        )
+
+    health = HealthServer(
+        report=report,
+        host=config.health.host,
+        port=config.health.port,
+    )
+    await health.start()
+    return health
 
 
 if __name__ == "__main__":

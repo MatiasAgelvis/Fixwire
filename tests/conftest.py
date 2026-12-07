@@ -1,5 +1,8 @@
 """Pytest configuration and shared fixtures."""
 
+import asyncio
+import contextlib
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -48,6 +51,37 @@ def sample_new_order() -> FIXMessage:
     msg[44] = "150.50"
     msg[59] = "0"
     return msg
+
+
+@pytest.fixture
+def http_get():
+    """Issue one HTTP/1.1 request to a local listener and parse its JSON body."""
+
+    async def get(
+        port: int, path: str, method: str = "GET"
+    ) -> tuple[int, dict]:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            writer.write(
+                f"{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
+            )
+            await writer.drain()
+            status = int((await reader.readline()).split()[1])
+            headers: dict[str, str] = {}
+            while True:
+                line = await reader.readline()
+                if line in (b"\r\n", b""):
+                    break
+                name, _, value = line.decode("ascii").partition(":")
+                headers[name.lower()] = value.strip()
+            body = await reader.readexactly(int(headers["content-length"]))
+            return status, json.loads(body)
+        finally:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+    return get
 
 
 class TestCerts(NamedTuple):

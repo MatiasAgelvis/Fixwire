@@ -111,6 +111,16 @@ class ServerSettings(BaseModel):
     require_tls: bool = True
 
 
+class HealthSettings(BaseModel):
+    """Liveness and readiness endpoint for orchestrators."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = Field(default=8080, ge=1, le=65535)
+
+
 class AppConfig(BaseModel):
     """The whole configuration, as an operator writes it."""
 
@@ -120,6 +130,7 @@ class AppConfig(BaseModel):
     transport: TransportSettings = Field(default_factory=TransportSettings)
     session: SessionSettings
     server: ServerSettings = Field(default_factory=ServerSettings)
+    health: HealthSettings = Field(default_factory=HealthSettings)
 
     @model_validator(mode="after")
     def _tls_is_configured_when_required(self) -> AppConfig:

@@ -86,6 +86,14 @@ not know who it is cannot log on.
 a runtime refusal: every connection would be rejected, and the operator
 should be told at startup.
 
+### `[health]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Serve the probes |
+| `host` | `"127.0.0.1"` | Bind address. The probe comes from the orchestrator, not the network. |
+| `port` | `8080` | Probe port |
+
 ## Example
 
 ```toml
@@ -127,6 +135,35 @@ fixwire serve --config fixwire.toml
 
 Values are parsed as TOML types, not strings: `9877` becomes an integer and
 `true` becomes a boolean.
+
+## Health endpoints
+
+```
+GET /health/live   200  {"status": "ok"}
+GET /health/ready  200  {"status": "ready", "listener": "tcp://0.0.0.0:9876",
+                         "listener_running": true, "sessions": 3}
+                   503  {"status": "not_ready", ...same fields...}
+```
+
+`live` answers while the process runs and never consults the session state.
+`ready` follows the acceptor listener, so a shutting-down process reports
+`503` while it finishes logging out — probes are stopped before the
+listener drains, so an orchestrator stops routing first.
+
+Any other path is `404`, any method other than `GET` is `405`, and a
+malformed request line is `400`. One request per connection, closed after
+the response: it is a probe endpoint, not an API.
+
+**Why not a framework.** These two routes are served by
+`asyncio.start_server` and a hand-written parser, with no HTTP library in
+the runtime path. That is a boundary, not a preference: if this endpoint
+ever needs metrics, authentication, TLS, or an input it has to parse,
+replace it with a real server instead of extending this one. Keeping the
+dependences out is deliberate — the wheel should not carry a web framework
+for two read-only probes.
+
+> The container `HEALTHCHECK` lands with the image, in M7. Distroless has no
+> `curl`, so it will use a small `fixwire` subcommand rather than shelling out.
 
 ## Not configurable yet
 
