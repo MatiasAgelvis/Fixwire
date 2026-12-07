@@ -13,7 +13,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "fixwire"
 
 ALLOWED_LEVELS = {"debug", "info", "warning", "error"}
 ALLOWED_ROOTS = {
-    "session", "runner", "server", "transport", "parser", "shutdown"
+    "session", "runner", "server", "transport", "parser", "shutdown", "cli"
 }
 
 # logger.info("name", ...) or logger.warning(\n    "name", ...
