@@ -1,12 +1,14 @@
 """The ``fixwire`` command line.
 
-Two verbs:
+Three verbs:
 
 - ``check`` loads and validates the configuration and prints what ``serve``
   would actually use.
 - ``serve`` runs an acceptor until SIGINT or SIGTERM.
+- ``healthcheck`` probes ``/health/ready`` and exits 0 or 1, for a container
+  ``HEALTHCHECK`` in an image that has no ``curl``.
 
-Exit codes: 0 success, 2 configuration error, 1 runtime failure.
+Exit codes: 0 success, 2 configuration error, 1 runtime failure or unhealthy.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
 
 import structlog
 from pydantic import ValidationError
@@ -46,6 +50,7 @@ from fixwire.transport.websocket import (
 logger = structlog.get_logger()
 
 EXIT_OK = 0
+EXIT_UNHEALTHY = 1
 EXIT_CONFIG_ERROR = 2
 
 TransportHandler = Callable[[Transport], Awaitable[None]]
@@ -84,12 +89,31 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Run an acceptor until interrupted",
     )
+    healthcheck = subcommands.add_parser(
+        "healthcheck",
+        help="Probe /health/ready: exit 0 when ready, 1 otherwise",
+    )
+    healthcheck.add_argument(
+        "--config", type=Path, default=None, metavar="PATH",
+        help="Read the probe address from this file",
+    )
+    healthcheck.add_argument(
+        "--url", default=None,
+        help="Probe URL (overrides --config)",
+    )
+    healthcheck.add_argument(
+        "--timeout", type=float, default=2.0,
+        help="Seconds to wait for an answer (default: 2)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``fixwire`` and ``python -m fixwire``."""
     args = build_parser().parse_args(argv)
+
+    if args.command == "healthcheck":
+        return _healthcheck(args)
 
     try:
         config = _load(args)
@@ -115,6 +139,44 @@ def main(argv: list[str] | None = None) -> int:
         # graceful path; the listener and the server still stop.
         pass
     return EXIT_OK
+
+
+def _healthcheck(args: argparse.Namespace) -> int:
+    """Probe the readiness endpoint: 0 when ready, 1 when not."""
+    if args.url is not None:
+        url = args.url
+    else:
+        try:
+            config = load_config(args.config) if args.config else None
+        except ConfigError as error:
+            print(f"fixwire: {error}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        if config is not None and not config.health.enabled:
+            print(
+                "fixwire: [health] is disabled; there is nothing to check",
+                file=sys.stderr,
+            )
+            return EXIT_UNHEALTHY
+        host = config.health.host if config is not None else "127.0.0.1"
+        port = config.health.port if config is not None else 8080
+        if host in ("0.0.0.0", "::"):
+            # A listen address is not a destination.
+            host = "127.0.0.1"
+        url = f"http://{host}:{port}/health/ready"
+
+    try:
+        with urlopen(url, timeout=args.timeout) as response:
+            print(response.read().decode("utf-8", "replace").strip())
+            return EXIT_OK
+    except HTTPError as error:
+        # A 503 carries the reason; keep it in the container log.
+        body = error.read().decode("utf-8", "replace").strip()
+        print(body or f"HTTP {error.code}", file=sys.stderr)
+        return EXIT_UNHEALTHY
+    except (URLError, OSError, ValueError) as error:
+        print(f"fixwire: health check failed for {url}: {error}",
+              file=sys.stderr)
+        return EXIT_UNHEALTHY
 
 
 def _load(args: argparse.Namespace) -> AppConfig:
