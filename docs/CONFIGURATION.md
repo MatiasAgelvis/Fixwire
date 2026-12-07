@@ -165,6 +165,28 @@ for two read-only probes.
 > The container `HEALTHCHECK` lands with the image, in M7. Distroless has no
 > `curl`, so it will use a small `fixwire` subcommand rather than shelling out.
 
+### Checking it
+
+`fixwire healthcheck` probes `/health/ready` and exits `0` when ready, `1`
+when not — including when nothing is listening or `[health]` is disabled.
+
+```sh
+fixwire healthcheck --config /etc/fixwire/fixwire.toml
+```
+
+The address comes from `[health]`, so the check follows the configuration;
+`--url` overrides it and `--timeout` (default 2s) bounds the wait. A listen
+address of `0.0.0.0` is translated to `127.0.0.1`, because a listen address
+is not a destination.
+
+The command exists so the image needs no shell tools. The Dockerfile lands
+in M7; distroless requires the exec form:
+
+```dockerfile
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
+  CMD ["fixwire", "healthcheck", "--config", "/etc/fixwire/fixwire.toml"]
+```
+
 ## Not configurable yet
 
 - **Sequence and outbox persistence.** Both live in memory today, so a

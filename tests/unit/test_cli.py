@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 from fixwire.cli import _start_health, _start_listener, main
 from fixwire.config import load_config
 from fixwire.core.session import SessionRole
+from fixwire.health import HealthReport, HealthServer
 from fixwire.server import FIXServer
 from fixwire.transport import TcpServer, Transport
 from fixwire.transport.websocket import WebSocketServer
@@ -205,3 +207,94 @@ require_tls = false
         finally:
             await health.stop()
             await listener.stop()
+
+
+class TestHealthcheck:
+    async def test_ready_exits_zero(self, capsys):
+        """The happy path prints the body, for `docker inspect` to show."""
+        server = HealthServer(
+            port=0,
+            report=lambda: HealthReport(True, {"sessions": 0}),
+        )
+        await server.start()
+        try:
+            code = await asyncio.to_thread(
+                main,
+                ["healthcheck",
+                 "--url", f"http://127.0.0.1:{server.port}/health/ready"],
+            )
+
+            assert code == 0
+            assert json.loads(capsys.readouterr().out)["status"] == "ready"
+        finally:
+            await server.stop()
+
+    async def test_not_ready_exits_one_with_the_reason(self, capsys):
+        server = HealthServer(
+            port=0,
+            report=lambda: HealthReport(False, {"listener_running": False}),
+        )
+        await server.start()
+        try:
+            code = await asyncio.to_thread(
+                main,
+                ["healthcheck",
+                 "--url", f"http://127.0.0.1:{server.port}/health/ready"],
+            )
+
+            assert code == 1
+            assert "not_ready" in capsys.readouterr().err
+        finally:
+            await server.stop()
+
+    def test_an_unreachable_probe_exits_one(self, capsys):
+        url = f"http://127.0.0.1:{_free_port()}/health/ready"
+
+        assert main(["healthcheck", "--url", url]) == 1
+        assert "health check failed" in capsys.readouterr().err
+
+    async def test_the_address_comes_from_the_config(self, tmp_path):
+        """A listen address of 0.0.0.0 is not a destination to dial."""
+        server = HealthServer(
+            port=0,
+            report=lambda: HealthReport(True, {}),
+        )
+        await server.start()
+        path = tmp_path / "fixwire.toml"
+        path.write_text(f"""
+[health]
+host = "0.0.0.0"
+port = {server.port}
+
+[session]
+sender_comp_id = "SERVER"
+target_comp_id = "CLIENT"
+
+[server]
+require_tls = false
+""")
+        try:
+            code = await asyncio.to_thread(
+                main, ["healthcheck", "--config", str(path)]
+            )
+            assert code == 0
+        finally:
+            await server.stop()
+
+    def test_disabled_health_is_unhealthy_not_silent(self, tmp_path, capsys):
+        """If probes are off, a probe cannot succeed."""
+        path = tmp_path / "fixwire.toml"
+        path.write_text("""
+[health]
+enabled = false
+
+[session]
+sender_comp_id = "SERVER"
+target_comp_id = "CLIENT"
+
+[server]
+require_tls = false
+""")
+
+        assert main(["healthcheck", "--config", str(path)]) == 1
+        assert "disabled" in capsys.readouterr().err
