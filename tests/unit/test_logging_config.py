@@ -56,6 +56,20 @@ class TestConfigureLogging:
         assert "audit_test.visible" in captured
         assert "audit_test.hidden" not in captured
 
+    def test_console_output_has_no_escapes_when_stdout_is_not_a_tty(self, capsys):
+        """A log file must not collect ANSI colours."""
+        # Arrange
+        configure_logging()
+        log = structlog.get_logger("audit-test")
+
+        # Act
+        log.info("audit_test.plain", key="value")
+
+        # Assert
+        captured = capsys.readouterr().out
+        assert "audit_test.plain" in captured
+        assert "\x1b[" not in captured
+
     def test_is_idempotent(self):
         """Calling it twice replaces the configuration instead of stacking."""
         # Act
