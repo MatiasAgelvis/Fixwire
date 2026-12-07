@@ -235,7 +235,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 #### Transports (before everything else)
 - **FIX over TCP, both directions.** `TcpTransport` (dial) plus a TCP listener that hands each accepted connection to `FIXServer.serve_connection()`. Reuses `TLSConfig` for TLS; `Transport.security` reports what was negotiated, never what was configured.
 - **Why first.** A counterparty connects over TCP. Until the shipped artifact accepts one, "a banking institution can install and run the engine" is untrue: the WebSocket-only stack is a message library, not a deployable FIX engine. Adding TCP after 1.0 would make an interoperability requirement look like a feature.
-- **Conformance rows.** TCP adds three requirements (partial reads, TLS over TCP, session over TCP end to end); each lands with its test, per the matrix rule that no row is scored without one.
+- **Bar proven by.** `tests/unit/test_tcp_transport.py` (byte movement, EOF as an error, TLS posture, listener lifecycle) and `tests/integration/test_tcp_e2e.py` (Logon → Heartbeat → Logout over TCP, and the same over TLS). The conformance matrix stays session-layer by its own scope statement, so transport proof lives here rather than in a new row.
 
 #### Packaging
 - **Wheel.** `pyproject.toml` cleanup; `pip install fixwire` works on Python 3.11+.

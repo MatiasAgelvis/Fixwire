@@ -21,8 +21,8 @@ The library emits; **the application decides where events go.** Call
 
 - `component` — one of `session`, `runner`, `server`, `transport`, `parser`.
   A new component is a change to this document.
-- `subcomponent` — optional, one level, for implementations. Only
-  `transport.ws.*` uses it today.
+- `subcomponent` — optional, one level, for implementations. `transport.ws.*`
+  and `transport.tcp.*` use it.
 - `event` — `snake_case`, past tense where it describes something that
   happened: `logon_success`, `sequence_too_low`.
 
@@ -200,6 +200,21 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `transport.ws.server_started` | info | Listener started |
 | `transport.ws.server_stopped` | info | Listener stopped |
 | `transport.ws.close_error` | warning | Close raised |
+
+### `transport.tcp.*`
+
+| Event | Level | Meaning |
+|---|---|---|
+| `transport.tcp.connected` | info | Client connection established (`tls` says whether TLS was negotiated) |
+| `transport.tcp.closed` | info | Client connection closed |
+| `transport.tcp.sent` | debug | Bytes written (size only) |
+| `transport.tcp.received` | debug | Bytes read (size only) |
+| `transport.tcp.client_connected` | info | Listener accepted a connection |
+| `transport.tcp.client_disconnected` | info | Accepted connection ended |
+| `transport.tcp.server_started` | info | Listener started |
+| `transport.tcp.server_stopped` | info | Listener stopped |
+| `transport.tcp.close_error` | warning | Close raised |
+| `transport.tcp.handler_error` | warning | A connection handler raised; the listener survives |
 
 ### `parser.*`
 
