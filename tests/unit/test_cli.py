@@ -6,8 +6,10 @@ import json
 import socket
 from pathlib import Path
 
-from fixwire.cli import _start_listener, main
+from fixwire.cli import _start_health, _start_listener, main
 from fixwire.config import load_config
+from fixwire.core.session import SessionRole
+from fixwire.server import FIXServer
 from fixwire.transport import TcpServer, Transport
 from fixwire.transport.websocket import WebSocketServer
 
@@ -82,6 +84,28 @@ class TestCheck:
         assert code == 2
         assert "port" in capsys.readouterr().err
 
+    def test_reports_the_health_endpoint(self, tmp_path, capsys):
+        """An operator needs to know where the probe will answer."""
+        code = main(["check", "--config", str(_config(tmp_path))])
+
+        assert code == 0
+        output = json.loads(capsys.readouterr().out)
+        assert output["health"] == {
+            "enabled": True,
+            "endpoint": "http://127.0.0.1:8080",
+        }
+
+    def test_health_can_be_disabled(self, tmp_path, capsys):
+        path = tmp_path / "fixwire.toml"
+        path.write_text(
+            _config(tmp_path).read_text() + "\n[health]\nenabled = false\n"
+        )
+
+        assert main(["check", "--config", str(path)]) == 0
+        output = json.loads(capsys.readouterr().out)
+
+        assert output["health"] == {"enabled": False}
+
     def test_a_missing_file_is_an_error_with_a_readable_message(
         self, tmp_path, capsys
     ):
@@ -131,4 +155,53 @@ class TestListener:
             assert isinstance(listener, WebSocketServer)
             assert listener.is_running
         finally:
+            await listener.stop()
+
+
+class TestHealthWiring:
+    async def test_health_follows_the_acceptor(self, tmp_path, http_get):
+        """Readiness is the listener's state, not a constant."""
+        transport_port = _free_port()
+        health_port = _free_port()
+        while health_port == transport_port:
+            health_port = _free_port()
+
+        path = tmp_path / "fixwire.toml"
+        path.write_text(f"""
+[transport]
+host = "127.0.0.1"
+port = {transport_port}
+
+[health]
+port = {health_port}
+
+[session]
+sender_comp_id = "SERVER"
+target_comp_id = "CLIENT"
+
+[server]
+require_tls = false
+""")
+        config = load_config(path, environ={})
+        fix_server = FIXServer(
+            lambda: config.session_config(SessionRole.ACCEPTOR),
+            config.server_config(),
+        )
+        listener = await _start_listener(config, fix_server.serve_connection)
+        health = await _start_health(config, listener, fix_server)
+        assert health is not None
+
+        try:
+            status, body = await http_get(health.port, "/health/ready")
+            assert status == 200
+            assert body["listener_running"] is True
+            assert body["sessions"] == 0
+
+            await listener.stop()
+
+            status, body = await http_get(health.port, "/health/ready")
+            assert status == 503
+            assert body["status"] == "not_ready"
+        finally:
+            await health.stop()
             await listener.stop()
