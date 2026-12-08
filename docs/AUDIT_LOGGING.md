@@ -233,6 +233,7 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `parser.body_length_mismatch` | warning | Tag 9 disagreed with the bytes it covers |
 | `parser.no_checksum` | warning | Message without a checksum |
 | `parser.invalid_checksum_format` | warning | Checksum field malformed |
+| `parser.malformed_group` | warning | A group's instances did not match its count; parsed flat instead (lenient mode) |
 | `parser.checksum_mismatch` | warning | Checksum does not match the body |
 | `parser.message_too_large` | warning | Message exceeded `max_message_size` |
 | `parser.max_iterations` | warning | Parse loop hit its per-call bound |
