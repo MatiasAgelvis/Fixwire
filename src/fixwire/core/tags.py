@@ -343,6 +343,7 @@ TAG_NAMES: dict[int, str] = {
     6: "AvgPx",
     11: "ClOrdID",
     14: "CumQty",
+    15: "Currency",
     17: "ExecID",
     21: "HandlInst",
     22: "SecurityIDSource",
@@ -393,16 +394,9 @@ TAG_NAMES: dict[int, str] = {
     1227: "CustOrderCapacity",
 
     # Market Data
-    135: "NoRelatedSym",
-    136: "NoMDEntries",
-    137: "MDEntryType",
-    138: "MDEntryPx",
-    139: "MDEntrySize",
-    144: "MDEntryTime",
-    145: "MDEntryDate",
-    146: "MDEntryPositionNo",
+    146: "NoRelatedSym",
     262: "MDReqID",
-    263: "MDReqType",
+    263: "SubscriptionRequestType",
     264: "MarketDepth",
     265: "MDUpdateType",
     267: "NoMDEntryTypes",
@@ -412,6 +406,14 @@ TAG_NAMES: dict[int, str] = {
     271: "MDEntrySize",
     272: "MDEntryDate",
     273: "MDEntryTime",
+    278: "MDEntryID",
+    279: "MDUpdateAction",
+
+    # Parties
+    447: "PartyIDSource",
+    448: "PartyID",
+    452: "PartyRole",
+    453: "NoPartyIDs",
 
     # Application
     582: "ApplQueueMax",
