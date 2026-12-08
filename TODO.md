@@ -5,17 +5,24 @@ Do these soon — before they grow too large.
 
 ## Protocol
 
-### [ ] Repeating groups
+### [x] Repeating groups
 
-`FIXMessage` stores tags in a flat `OrderedDict[int, str]`, so a message that
-carries several `NoMDEntries` (268) entries collapses to the last value of
-each tag. Everything group-shaped is therefore misread: market data (146,
-267, 268), allocations (78), multi-leg orders (555), and Logon's `384`.
+**Shipped:** `core/groups.py` defines the instance model and the field
+dictionary; `FIXMessage` stores instances beside the flat fields and
+serializes them after their count tag; `FIXParser` consumes them, and in
+lenient mode degrades a malformed group to a flat parse rather than dropping
+bytes. Five definitions are registered (146, 267, 268, 384, 453) and nesting
+works. Extending coverage for another message type means adding a `GROUP_DEFS`
+entry, not changing the engine.
 
-Needs a field dictionary (which tags are counts and group starts), a nested
-parse, and group-aware construction. Core work, not application work: it is
-FIX 4.4 structure. Session-level conformance is unaffected, but real venue
-interoperability is blocked until it lands.
+**Problem it solved:** `FIXMessage` used to store tags in a flat
+`OrderedDict[int, str]`, so a message carrying several `NoMDEntries` (268)
+entries collapsed to the last value of each tag. Everything group-shaped was
+misread: market data, allocations (78), multi-leg orders (555), and Logon's
+384.
+
+**Remaining:** only the five registered groups are understood. Unknown count
+tags stay flat, deliberately.
 
 ### [ ] `FIXServer` has no application hook
 

@@ -31,7 +31,8 @@ previous FX price-distribution system: the engine should stay general.
 - **`market/`, `client/`, `api/` are reserved names, not a roadmap.** Nothing
   in V1.0 depends on them existing.
 - **Repeating groups are core**, because they are FIX 4.4 structure, not
-  domain logic. They are also missing today — see `TODO.md`.
+  domain logic. They are implemented for the definitions in `GROUP_DEFS`;
+  extending that dictionary is contribution work, not architecture.
 - **A venue is not in scope.** The engine is the session/gateway layer; a
   matching engine, clearing or settlement is a separate product
   (`MILESTONES.md`, *Beyond V1.0*).
