@@ -8,7 +8,9 @@ that silently collapses duplicate tags.
 import pytest
 
 from fixwire.core.groups import GROUP_DEFS, FIXGroup, GroupDef, definition_for
-from fixwire.core.tags import Tags
+from fixwire.core.message import FIXMessage
+from fixwire.core.parser import FIXParseError, FIXParser, ParserConfig
+from fixwire.core.tags import MsgType, Tags
 
 
 def _party() -> FIXGroup:
@@ -17,6 +19,28 @@ def _party() -> FIXGroup:
     group[Tags.PARTY_ID_SOURCE] = "D"
     group[Tags.PARTY_ROLE] = "1"
     return group
+
+
+def _order_with_parties() -> FIXMessage:
+    msg = FIXMessage()
+    msg.msg_type = MsgType.NEW_ORDER_SINGLE
+    msg.sender = "CLIENT"
+    msg.target = "SERVER"
+    msg.sequence = 1
+    first = msg.add_group(Tags.NO_PARTY_IDS)
+    first[Tags.PARTY_ID] = "BRK01"
+    first[Tags.PARTY_ROLE] = "1"
+    second = msg.add_group(Tags.NO_PARTY_IDS)
+    second[Tags.PARTY_ID] = "BRK02"
+    second[Tags.PARTY_ROLE] = "3"
+    return msg
+
+
+def _recount(raw: bytes, count: int) -> bytes:
+    """Rewrite the party count and fix the checksum, to fake a bad message."""
+    body = raw.replace(b"453=2\x01", f"453={count}\x01".encode(), 1)
+    body = body[: body.rfind(b"10=")]
+    return body + f"10={sum(body) % 256:03d}\x01".encode()
 
 
 class TestDefinitions:
@@ -137,3 +161,118 @@ class TestNesting:
 
         with pytest.raises(ValueError, match="not a field of group"):
             group.add_group(Tags.CURRENCY)
+
+
+class TestMessageIntegration:
+    def test_add_group_keeps_the_count_tag_in_step(self):
+        msg = _order_with_parties()
+
+        assert msg.get(Tags.NO_PARTY_IDS) == "2"
+        assert len(msg.group(Tags.NO_PARTY_IDS)) == 2
+
+    def test_groups_serialize_after_their_count_tag(self):
+        """The wire format is count-then-members, not count-then-trailer."""
+        raw = _order_with_parties().serialize()
+
+        assert raw.index(b"453=2\x01") < raw.index(b"448=BRK01\x01")
+        assert raw.index(b"448=BRK02\x01") < raw.index(b"10=")
+
+    def test_a_strict_parse_accepts_the_generated_length_and_checksum(self):
+        """Strict parse rejects a wrong 9= or 10=, so this proves both."""
+        parsed = FIXParser().parse(_order_with_parties().serialize())
+
+        assert len(parsed) == 1
+
+    def test_round_trip_preserves_the_instances(self):
+        [parsed] = FIXParser().parse(_order_with_parties().serialize())
+
+        parties = parsed.group(Tags.NO_PARTY_IDS)
+        assert [party[Tags.PARTY_ID] for party in parties] == ["BRK01", "BRK02"]
+        assert [party[Tags.PARTY_ROLE] for party in parties] == ["1", "3"]
+        assert parsed.get(Tags.NO_PARTY_IDS) == "2"
+
+    def test_market_data_entries_do_not_collapse(self):
+        """The flat-dict bug: two entries used to leave only the last price."""
+        msg = FIXMessage()
+        msg.msg_type = MsgType.MARKET_DATA_SNAPSHOT_FULL_REFRESH
+        msg.sender = "SERVER"
+        msg.target = "CLIENT"
+        msg.sequence = 1
+        bid = msg.add_group(Tags.NO_MD_ENTRIES)
+        bid[Tags.MD_ENTRY_TYPE] = "0"
+        bid[Tags.MD_ENTRY_PX] = "1.1000"
+        ask = msg.add_group(Tags.NO_MD_ENTRIES)
+        ask[Tags.MD_ENTRY_TYPE] = "1"
+        ask[Tags.MD_ENTRY_PX] = "1.1005"
+
+        [parsed] = FIXParser().parse(msg.serialize())
+
+        prices = [
+            entry[Tags.MD_ENTRY_PX]
+            for entry in parsed.group(Tags.NO_MD_ENTRIES)
+        ]
+        assert prices == ["1.1000", "1.1005"]
+
+    def test_copy_is_deep_and_clear_drops_groups(self):
+        msg = _order_with_parties()
+        duplicate = msg.copy()
+
+        duplicate.group(Tags.NO_PARTY_IDS)[0][Tags.PARTY_ID] = "CHANGED"
+        assert msg.group(Tags.NO_PARTY_IDS)[0][Tags.PARTY_ID] == "BRK01"
+
+        msg.clear()
+        assert msg.group(Tags.NO_PARTY_IDS) == []
+
+
+class TestMalformedGroups:
+    def test_a_truncated_group_is_an_error_in_strict_mode(self):
+        raw = _recount(_order_with_parties().serialize(), 3)
+
+        with pytest.raises(FIXParseError, match="Malformed repeating group 453"):
+            FIXParser().parse(raw)
+
+    def test_a_truncated_group_degrades_to_flat_in_lenient_mode(self):
+        """Lenient parsing keeps the bytes readable instead of dropping them."""
+        raw = _recount(_order_with_parties().serialize(), 3)
+
+        [parsed] = FIXParser(ParserConfig(strict=False)).parse(raw)
+
+        assert parsed.group(Tags.NO_PARTY_IDS) == []
+        assert parsed.get(Tags.NO_PARTY_IDS) == "3"
+        assert parsed.get(Tags.PARTY_ID) == "BRK02"
+
+    def test_an_unknown_count_tag_stays_flat(self):
+        """Without a definition the boundaries are unknowable; do not guess."""
+        msg = FIXMessage()
+        msg.msg_type = MsgType.MARKET_DATA_SNAPSHOT_FULL_REFRESH
+        msg.sender = "SERVER"
+        msg.target = "CLIENT"
+        msg.sequence = 1
+        msg[9999] = "1"
+        msg[Tags.MD_ENTRY_TYPE] = "0"
+        msg[Tags.MD_ENTRY_PX] = "1.1"
+
+        [parsed] = FIXParser().parse(msg.serialize())
+
+        assert parsed.group(9999) == []
+        assert parsed.get(9999) == "1"
+        assert parsed.get(Tags.MD_ENTRY_PX) == "1.1"
+
+    def test_nested_groups_round_trip(self, monkeypatch):
+        monkeypatch.setitem(GROUP_DEFS, 9100, GroupDef(9100, (9101, 9102)))
+        monkeypatch.setitem(GROUP_DEFS, 9102, GroupDef(9102, (9103,)))
+        msg = FIXMessage()
+        msg.msg_type = MsgType.NEW_ORDER_SINGLE
+        msg.sender = "CLIENT"
+        msg.target = "SERVER"
+        msg.sequence = 1
+        parent = msg.add_group(9100)
+        parent[9101] = "top"
+        parent.add_group(9102)[9103] = "x"
+        parent.add_group(9102)[9103] = "y"
+
+        [parsed] = FIXParser().parse(msg.serialize())
+
+        [instance] = parsed.group(9100)
+        assert instance[9101] == "top"
+        assert [child[9103] for child in instance.group(9102)] == ["x", "y"]
