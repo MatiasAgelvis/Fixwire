@@ -11,16 +11,14 @@
 | **Language** | Python 3.11+ with async/await |
 | **Package Manager** | **uv** (fast, modern) |
 | **Tool Manager** | **mise** (Python, Node, etc.) |
-| **Framework** | FastAPI (REST API) + WebSockets |
-| **Database** | PostgreSQL (async via asyncpg) |
-| **Cache** | Redis (session state, pub/sub) |
-| **Validation** | Pydantic v2 |
-| **ORM** | SQLAlchemy 2.0 (async) |
-| **Logging** | structlog (JSON structured) |
-| **Metrics** | Prometheus |
-| **Testing** | pytest + 90%+ coverage target |
-| **Deployment** | Docker Compose |
-| **Architecture** | Clean Architecture / Hexagonal |
+| **Framework** | None in the engine (asyncio + `websockets`); applications may add their own |
+| **Configuration** | TOML + `FIXWIRE_*` environment, validated with Pydantic v2 |
+| **Persistence** | Pluggable `SequenceStore` / `Outbox`; in-memory by default, file-backed implementations ship |
+| **Logging** | structlog (console, or JSON when a collector reads it) |
+| **Metrics** | Prometheus exporter — planned, beyond V1.0 |
+| **Testing** | pytest, the FIX 4.4 conformance matrix, mutation-checked guards |
+| **Deployment** | Docker (M7) |
+| **Architecture** | Hexagonal: protocol core, transports, configuration; applications on top |
 
 ---
 
@@ -30,8 +28,11 @@ FIXwire is a modern, async Python implementation of the FIX (Financial Informati
 
 - **Test/Mock System**: Simulate FIX providers and clients for development and testing
 - **Production Ready**: Robust enough for production use as a FIX gateway
-- **Distributed**: Multi-component architecture with Docker orchestration
-- **Observable**: Full message logging and audit trail
+- **Observable**: Structured logging with an audited event taxonomy
+
+FIXwire is the session and gateway layer. Order management, market data,
+matching, and any HTTP surface belong to applications built on it; see
+`docs/design/boundaries.md` for the rule that decides which is which.
 
 ## Architecture
 
@@ -44,10 +45,10 @@ FIXwire is a modern, async Python implementation of the FIX (Financial Informati
 - Business rules don't depend on UI, database, or external services
 
 **Domain-Driven Design (DDD):**
-- Clear bounded contexts (FIX Protocol, Order Management, Market Data)
-- Rich domain models with business logic
-- Domain events for loose coupling
-- Value objects for immutable concepts
+- Bounded contexts: protocol core, transports, configuration — each with its
+  own types and no reverse dependencies
+- Order management and market data are application concerns, outside the
+  engine (`docs/design/boundaries.md`)
 
 **Resilience Patterns:**
 - Circuit breakers for external dependencies
