@@ -140,6 +140,38 @@ class Tags(IntEnum):
     EXEC_TYPE = 150
     LEAVES_QTY = 151
 
+    # Instrument
+    CURRENCY = 15
+    SECURITY_ID = 48
+    SECURITY_ID_SOURCE = 22
+    SECURITY_TYPE = 167
+
+    # Market data (the group count tags are 146, 267 and 268)
+    NO_RELATED_SYM = 146
+    MD_REQ_ID = 262
+    SUBSCRIPTION_REQUEST_TYPE = 263
+    MARKET_DEPTH = 264
+    MD_UPDATE_TYPE = 265
+    NO_MD_ENTRY_TYPES = 267
+    NO_MD_ENTRIES = 268
+    MD_ENTRY_TYPE = 269
+    MD_ENTRY_PX = 270
+    MD_ENTRY_SIZE = 271
+    MD_ENTRY_DATE = 272
+    MD_ENTRY_TIME = 273
+    MD_ENTRY_ID = 278
+    MD_UPDATE_ACTION = 279
+
+    # Parties (group count tag 453)
+    NO_PARTY_IDS = 453
+    PARTY_ID_SOURCE = 447
+    PARTY_ID = 448
+    PARTY_ROLE = 452
+
+    # Logon message types (group count tag 384)
+    NO_MSG_TYPES = 384
+    MSG_DIRECTION = 385
+
 
 class OrderStatus(StrEnum):
     """Order Status (Tag 39)."""
