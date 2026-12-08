@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import structlog
 
 from fixwire.core.constants import SOH
+from fixwire.core.groups import GROUP_DEFS, FIXGroup, GroupDef
 from fixwire.core.message import FIXMessage
 from fixwire.core.redaction import redact
 
@@ -336,12 +337,17 @@ class FIXParser:
         raw_str = raw.decode("ascii", errors="replace")
         fields = raw_str.split(FIELD_DELIMITER)
 
-        # Parse each field
+        # Parse each field. Groups need lookahead, so this walks an index
+        # rather than the list: a known count tag consumes what follows it.
         body_length = 0
         in_body = False
         tag_count = 0
+        index = 0
 
-        for field in fields:
+        while index < len(fields):
+            field = fields[index]
+            index += 1
+
             if not field:
                 continue
 
@@ -380,8 +386,14 @@ class FIXParser:
                 continue
 
             # All other tags are in the body
-            if in_body:
-                msg[tag] = value
+            if not in_body:
+                continue
+            msg[tag] = value
+
+            after_count = index
+            index = self._consume_groups(tag, value, fields, index, msg, raw)
+            # Fields swallowed by a group still count towards the guard.
+            tag_count += index - after_count
 
         if tag_count == 0:
             raise FIXParseError("Empty message", raw=raw)
@@ -391,6 +403,130 @@ class FIXParser:
             self._validate_required_tags(msg, raw)
 
         return msg
+
+    def _consume_groups(
+        self,
+        count_tag: int,
+        raw_count: str,
+        fields: list[str],
+        index: int,
+        msg: FIXMessage,
+        raw: bytes,
+    ) -> int:
+        """Consume the instances that follow a known count tag.
+
+        Returns the index of the first field after the group. Unknown count
+        tags, and counts that are not positive integers, stay flat: without a
+        definition the boundaries are unknowable, and guessing would corrupt
+        the rest of the message.
+
+        Raises:
+            FIXParseError: Strict mode, and the instances do not match the
+                count.
+        """
+        definition = GROUP_DEFS.get(count_tag)
+        if definition is None:
+            return index
+        try:
+            count = int(raw_count)
+        except ValueError:
+            return index
+        if count <= 0:
+            return index
+
+        start = index
+        instances, end, complete = self._consume_instances(
+            definition, fields, index, count
+        )
+        if not complete:
+            message = (
+                f"Malformed repeating group {count_tag}: "
+                f"expected {count} instance(s)"
+            )
+            if self.config.strict:
+                raise FIXParseError(message, raw=raw, tag=count_tag)
+            # Degrade to a flat parse rather than dropping the bytes.
+            logger.warning("parser.malformed_group",
+                           group=count_tag,
+                           expected=count)
+            return start
+
+        msg.attach_group(count_tag, instances)
+        return end
+
+    def _consume_instances(
+        self,
+        definition: GroupDef,
+        fields: list[str],
+        index: int,
+        count: int,
+    ) -> tuple[list[FIXGroup], int, bool]:
+        """Read ``count`` instances, or report that the group is truncated."""
+        instances: list[FIXGroup] = []
+        for _ in range(count):
+            instance, index, complete = self._consume_instance(
+                definition, fields, index
+            )
+            if not complete:
+                return instances, index, False
+            instances.append(instance)
+        return instances, index, True
+
+    def _consume_instance(
+        self,
+        definition: GroupDef,
+        fields: list[str],
+        index: int,
+    ) -> tuple[FIXGroup, int, bool]:
+        """Read one instance, stopping where the next one (or the group) starts.
+
+        FIX has no per-instance terminator. An instance ends when a field is
+        outside the definition, or when a field appears at or before the
+        position of one already read — a repeat is necessarily a regression
+        in spec order, and that is how a new instance announces itself.
+        """
+        instance = FIXGroup(definition)
+        positions = {
+            tag: position for position, tag in enumerate(definition.fields)
+        }
+        last_position = -1
+        complete = False
+
+        while index < len(fields):
+            field = fields[index]
+            if not field:
+                index += 1
+                continue
+            if "=" not in field:
+                break
+            try:
+                tag_str, value = field.split("=", 1)
+                tag = int(tag_str)
+            except ValueError:
+                break
+
+            position = positions.get(tag)
+            if position is None or position <= last_position:
+                break
+
+            last_position = position
+            if tag in GROUP_DEFS:
+                try:
+                    nested_count = int(value)
+                except ValueError:
+                    return instance, index, False
+                nested, index, nested_complete = self._consume_instances(
+                    GROUP_DEFS[tag], fields, index + 1, nested_count
+                )
+                if not nested_complete:
+                    return instance, index, False
+                instance.attach_group(tag, nested)
+            else:
+                instance[tag] = value
+                index += 1
+            complete = True
+
+        return instance, index, complete
 
     def validate_checksum(self, raw: bytes) -> bool:
         """Validate message checksum.

@@ -185,7 +185,28 @@ class FIXGroup:
             )
         child = FIXGroup(definition_for(field))
         self._groups.setdefault(field, []).append(child)
+        self._tags[field] = str(len(self._groups[field]))
         return child
+
+    def attach_group(self, count_tag: int, instances: list[FIXGroup]) -> None:
+        """Attach already-parsed nested instances.
+
+        The count is derived from the list, so the parent's count tag always
+        agrees with what ``encode()`` will write.
+        """
+        field = int(count_tag)
+        self._groups[field] = list(instances)
+        self._tags[field] = str(len(instances))
+
+    def copy(self) -> FIXGroup:
+        """Deep copy: fields and nested instances."""
+        duplicate = FIXGroup(self.definition)
+        duplicate._tags = self._tags.copy()
+        duplicate._groups = {
+            tag: [instance.copy() for instance in instances]
+            for tag, instances in self._groups.items()
+        }
+        return duplicate
 
     def encode(self) -> bytes:
         """Encode the instance, without its count tag and without a trailer.

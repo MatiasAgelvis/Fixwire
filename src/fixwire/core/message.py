@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from fixwire.core.constants import BEGIN_STRING, SOH
+from fixwire.core.groups import FIXGroup, definition_for
 from fixwire.core.tags import STANDARD_HEADER_ORDER, Tags, get_tag_name
 from fixwire.core.time import utc_now
 
@@ -37,6 +38,10 @@ class FIXMessage:
 
     def __init__(self) -> None:
         self._tags: OrderedDict[int, str] = OrderedDict()
+        # Repeating groups live beside the flat fields, keyed by count tag.
+        # Their members are deliberately not in ``_tags``: a flat dict would
+        # collapse duplicates, which is exactly what a group is made of.
+        self._groups: dict[int, list[FIXGroup]] = {}
         self._raw: bytes | None = None
 
     def __getitem__(self, tag: int) -> str:
@@ -173,8 +178,33 @@ class FIXMessage:
         return tag in self._tags
 
     def items(self) -> list[tuple[int, str]]:
-        """Get all tag-value pairs."""
+        """Get all tag-value pairs.
+
+        Repeating groups are not flattened here; use ``group()`` for their
+        instances. The count tag itself is included.
+        """
         return list(self._tags.items())
+
+    def group(self, count_tag: int) -> list[FIXGroup]:
+        """Instances of a repeating group; empty when there are none."""
+        return list(self._groups.get(int(count_tag), ()))
+
+    def add_group(self, count_tag: int) -> FIXGroup:
+        """Append a group instance and keep its count tag in step."""
+        field = int(count_tag)
+        instance = FIXGroup(definition_for(field))
+        instances = self._groups.setdefault(field, [])
+        instances.append(instance)
+        self._tags[field] = str(len(instances))
+        return instance
+
+    def attach_group(
+        self, count_tag: int, instances: list[FIXGroup]
+    ) -> None:
+        """Attach parsed instances; the count tag follows the list length."""
+        field = int(count_tag)
+        self._groups[field] = list(instances)
+        self._tags[field] = str(len(instances))
 
     def tags(self) -> list[int]:
         """Get all tag numbers."""
@@ -205,6 +235,20 @@ class FIXMessage:
         )
         return items
 
+    def _body_parts(self) -> list[bytes]:
+        """Body fields as bytes, with repeating groups expanded in place.
+
+        A count tag keeps its position in insertion order; its instances
+        follow immediately, which is what the wire format requires.
+        """
+        parts: list[bytes] = []
+        for tag, value in self._body_items():
+            parts.append(f"{tag}={value}{SOH}".encode("ascii"))
+            parts.extend(
+                instance.encode() for instance in self._groups.get(tag, ())
+            )
+        return parts
+
     def _build_body_bytes(self) -> bytearray:
         """Build message bytes without checksum field.
 
@@ -216,10 +260,7 @@ class FIXMessage:
             self.sending_time = utc_now()
 
         # Build the body: header fields first, then the rest in order.
-        body = "".join(
-            f"{tag}={value}{SOH}" for tag, value in self._body_items()
-        )
-        body_bytes = body.encode("ascii")
+        body_bytes = b"".join(self._body_parts())
         body_length = len(body_bytes)
 
         # Build result with header
@@ -249,28 +290,33 @@ class FIXMessage:
 
     def body_length(self) -> int:
         """Calculate body length for current message state."""
-        body = "".join(
-            f"{tag}={value}{SOH}" for tag, value in self._body_items()
-        )
-        return len(body.encode("ascii"))
+        return len(b"".join(self._body_parts()))
 
     def checksum(self) -> int:
         """Calculate checksum for current message state."""
         return self._calculate_checksum(self._build_body_bytes())
 
     def copy(self) -> FIXMessage:
-        """Create a copy of this message."""
+        """Create a copy of this message, including repeating groups."""
         new_msg = FIXMessage()
         new_msg._tags = self._tags.copy()
+        new_msg._groups = {
+            tag: [instance.copy() for instance in instances]
+            for tag, instances in self._groups.items()
+        }
         return new_msg
 
     def clear(self) -> None:
-        """Clear all tags."""
+        """Clear all tags and repeating groups."""
         self._tags.clear()
+        self._groups.clear()
         self._raw = None
 
     def to_dict(self) -> dict[int, str]:
-        """Convert to dictionary."""
+        """Convert the flat fields to a dictionary.
+
+        Repeating groups are not included; use ``group()`` for those.
+        """
         return dict(self._tags)
 
     def to_debug_string(self) -> str:
