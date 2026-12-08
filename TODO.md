@@ -3,6 +3,47 @@
 Backlog for work that came up but is out of scope for the current task.
 Do these soon — before they grow too large.
 
+## Protocol
+
+### [ ] Repeating groups
+
+`FIXMessage` stores tags in a flat `OrderedDict[int, str]`, so a message that
+carries several `NoMDEntries` (268) entries collapses to the last value of
+each tag. Everything group-shaped is therefore misread: market data (146,
+267, 268), allocations (78), multi-leg orders (555), and Logon's `384`.
+
+Needs a field dictionary (which tags are counts and group starts), a nested
+parse, and group-aware construction. Core work, not application work: it is
+FIX 4.4 structure. Session-level conformance is unaffected, but real venue
+interoperability is blocked until it lands.
+
+### [ ] `FIXServer` has no application hook
+
+`serve_connection` creates the session and registers only an admission
+validator. An inbound application message reaches `notify_callbacks` with an
+empty callback list and is dropped, so `fixwire serve` is a mute acceptor.
+Add `on_message=` (session plus message) so the server can route application
+traffic without every caller re-implementing the registry.
+
+## Packaging (M7)
+
+### [ ] Trim unused runtime dependencies
+
+`pyproject.toml` declares fastapi, uvicorn, sqlalchemy, asyncpg, alembic,
+redis, pydantic-settings, python-dotenv and tenacity; `src/` imports none of
+them. They inflate the wheel, the SBOM and the CVE surface. Belongs with the
+packaging slice, once the runtime dependency set is settled.
+
+## Documentation
+
+### [ ] Finish the SPEC reconciliation
+
+The Quick Summary and Overview now describe the engine. The architecture
+sections below them (project structure tree, REST API and CLI boxes,
+PostgreSQL/Redis components) still describe an application that is not being
+built. Rewrite or mark them as application-level, per
+`docs/design/boundaries.md`.
+
 ## Server Side
 
 ### [x] `FIXServer` — overseer for concurrent client sessions

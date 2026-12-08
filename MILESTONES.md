@@ -351,6 +351,7 @@ These are deferred from V1.0 because they are **deployment concerns** that a ban
 - **`TODO.md`** — short-term backlog for the current sprint. Source of truth for **immediate** work.
 - **`docs/KNOWN_ISSUES.md`** — confirmed bugs and known debt. Source of truth for **what's broken or shaky**.
 - **`docs/MILESTONE_TAGGING.md`** — which commit each milestone tag points at, and the cutoff rule. Source of truth for **what `M<n>` means in git**.
+- **`docs/design/boundaries.md`** — core vs extension points vs applications. Source of truth for **what belongs in the engine** and what does not.
 - **`docs/design/session-transport.md`** — architecture decision record for the M1 refactor. Source of truth for **why** the engine is shaped the way it is.
 - **`docs/FIX44_CONFORMANCE.md`** (planned) — M6 deliverable. Source of truth for **what spec we conform to and how it's proven**.
 

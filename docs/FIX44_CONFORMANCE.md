@@ -13,7 +13,9 @@ initiator/acceptor roles.
 It does **not** cover application-message semantics (orders, executions,
 market data) — those belong to the API layer, not the session engine. It also
 excludes transport concerns (TCP, TLS, WebSocket), which are covered by M4 and
-M7 and are not part of FIX 4.4 itself.
+M7 and are not part of FIX 4.4 itself. Message types that use repeating groups
+(market data, allocations, multi-leg orders) are outside both this matrix and
+the current message model; see `TODO.md`.
 
 ## How to read this
 
