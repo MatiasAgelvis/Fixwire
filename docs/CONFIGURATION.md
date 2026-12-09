@@ -34,6 +34,13 @@ session and closes the listener.
 |---|---|---|
 | `level` | `"INFO"` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG` (case-insensitive) |
 | `json_output` | `false` | JSON lines instead of the console renderer |
+| `file` | — | Write to this file instead of stdout. Parent directories are created. |
+| `max_bytes` | `0` | Rotate once the file reaches this size; `0` keeps one file |
+| `backup_count` | `5` | Rotated files to keep when rotating |
+
+`max_bytes` with no `file` is a configuration error: stdout cannot rotate.
+When `file` is set, colour is disabled regardless of `json_output`, because
+nothing is watching a terminal.
 
 ### `[transport]`
 
@@ -118,6 +125,9 @@ still survived (atomic rename), but a machine failure is not.
 [log]
 level = "INFO"
 json_output = true
+file = "/var/log/fixwire/fixwire.log"
+max_bytes = 104857600
+backup_count = 5
 
 [transport]
 kind = "tcp"

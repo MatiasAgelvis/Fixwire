@@ -11,7 +11,9 @@ them instead of scraping free-form text.
 
 The library emits; **the application decides where events go.** Call
 `fixwire.logging.configure_logging()` once at startup, or configure
-`structlog` yourself.
+`structlog` yourself. That helper also routes third-party stdlib `logging`
+records through the same formatter and destination, so a deployment has one
+log stream rather than structlog on stdout and library noise on stderr.
 
 ## Naming
 
@@ -95,6 +97,9 @@ Retention is the operator's decision, not the library's. Guidance for
 deployments:
 
 - Ship to an append-only collector; do not rely on local files.
+- `[log] file` is an *egress path* for a shipping agent, not the audit
+  record. If the file is the only copy, a full disk or a lost host loses the
+  record with it.
 - Retain at least the audit window the institution's regulator requires.
 - Run with `configure_logging(json=True)` when shipping: one JSON object per
   line, ISO-8601 UTC timestamps.

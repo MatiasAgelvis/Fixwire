@@ -147,6 +147,39 @@ fsync = true
             "fsync": False,
         }
 
+    def test_reports_the_log_destination(self, tmp_path, capsys):
+        """An operator needs to see where logs will land, and whether they rotate."""
+        path = tmp_path / "fixwire.toml"
+        path.write_text(
+            _config(tmp_path).read_text()
+            + f"""
+[log]
+file = "{tmp_path / 'fixwire.log'}"
+max_bytes = 1024
+backup_count = 3
+"""
+        )
+
+        assert main(["check", "--config", str(path)]) == 0
+        output = json.loads(capsys.readouterr().out)
+
+        assert output["log"]["file"] == str(tmp_path / "fixwire.log")
+        assert output["log"]["max_bytes"] == 1024
+        assert output["log"]["backup_count"] == 3
+
+    def test_the_log_file_flag_overrides_the_file(self, tmp_path, capsys):
+        target = tmp_path / "from-flag.log"
+
+        code = main([
+            "check",
+            "--config", str(_config(tmp_path)),
+            "--log-file", str(target),
+        ])
+
+        assert code == 0
+        output = json.loads(capsys.readouterr().out)
+        assert output["log"]["file"] == str(target)
+
     def test_a_missing_file_is_an_error_with_a_readable_message(
         self, tmp_path, capsys
     ):

@@ -48,13 +48,19 @@ class ConfigError(Exception):
 
 
 class LogSettings(BaseModel):
-    """Logging output."""
+    """Logging output: level, renderer, and an optional file sink."""
 
     model_config = ConfigDict(extra="forbid")
 
     level: str = "INFO"
     # Not ``json``: pydantic warns because BaseModel already has that name.
     json_output: bool = False
+    # Unset means stdout, which is what containers and systemd expect.
+    file: Path | None = None
+    # Filesystem-size rotation. 0 keeps a single file; only meaningful with
+    # ``file``, which the validator below enforces rather than ignores.
+    max_bytes: int = Field(default=0, ge=0)
+    backup_count: int = Field(default=5, ge=0)
 
     @field_validator("level")
     @classmethod
@@ -65,6 +71,16 @@ class LogSettings(BaseModel):
                 f"unknown level {value!r}; use one of {', '.join(LOG_LEVELS)}"
             )
         return level
+
+    @model_validator(mode="after")
+    def _rotation_needs_a_file(self) -> LogSettings:
+        """Refuse rotation settings that stdout would silently drop."""
+        if self.file is None and self.max_bytes > 0:
+            raise ValueError(
+                "log.max_bytes requires log.file: rotating stdout has no "
+                "meaning. Set log.file or leave max_bytes at 0."
+            )
+        return self
 
 
 class TLSSettings(BaseModel):
