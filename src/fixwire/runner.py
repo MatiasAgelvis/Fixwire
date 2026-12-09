@@ -452,6 +452,16 @@ class FIXSessionRunner:
                 if self._session.status == SessionStatus.ERROR:
                     await self._teardown_on_error()
                     return
+                # A peer-initiated Logout parks the session in DISCONNECTED.
+                # Tear down here, in the task that saw it, instead of racing
+                # the heartbeat tick (which may not have marked the session
+                # logged on yet at 3.12's scheduling).
+                if (
+                    self._session.status == SessionStatus.DISCONNECTED
+                    and not self._closed
+                ):
+                    await self._teardown_on_logout()
+                    return
             except Exception as e:
                 await self._handle_task_error("reader", e)
                 return
@@ -510,6 +520,16 @@ class FIXSessionRunner:
         """
         if self._stop_event.is_set():
             # Clean shutdown: the error is the transport closing under us.
+            return
+        if self._closed:
+            # disconnect() is already running. A transport dying while it
+            # waits for the Logout reply is a disconnect, not an error;
+            # mark it terminal so _await_logout() does not wait out its
+            # whole timeout (or leave the session in WAITING_LOGOUT).
+            if self._session.status not in (
+                SessionStatus.DISCONNECTED, SessionStatus.ERROR
+            ):
+                self._session.status = SessionStatus.DISCONNECTED
             return
         logger.error("runner.task_error",
                      task=task_name,
