@@ -6,7 +6,7 @@ Provides WebSocket client and server implementations for FIX protocol.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -15,6 +15,8 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import ServerConnection, serve
 
 if TYPE_CHECKING:
+    from websockets.asyncio.server import Server
+
     from fixwire.transport import Transport
 
 from fixwire.core.redaction import redact_url
@@ -22,6 +24,8 @@ from fixwire.transport.security import TransportSecurity
 from fixwire.transport.tls import TLSConfig, TLSError, build_ssl_context
 
 logger = structlog.get_logger()
+
+ConnectionHandler = Callable[[ServerConnection], Awaitable[None]]
 
 
 def _validate_binary_frame(data: str | bytes) -> bytes:
@@ -248,9 +252,9 @@ class WebSocketServer:
         self.ping_timeout = ping_timeout
         self.tls = tls
         self._ssl_context = build_ssl_context(tls) if tls is not None else None
-        self._server = None
+        self._server: Server | None = None
         self._connections: dict[str, ServerConnection] = {}
-        self._connection_handler: Callable | None = None
+        self._connection_handler: ConnectionHandler | None = None
 
     @property
     def is_running(self) -> bool:
@@ -262,7 +266,7 @@ class WebSocketServer:
         """Number of active connections."""
         return len(self._connections)
 
-    def on_connection(self, handler: Callable) -> None:
+    def on_connection(self, handler: ConnectionHandler) -> None:
         """Register connection handler.
 
         Args:

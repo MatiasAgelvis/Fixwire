@@ -46,6 +46,21 @@ redis, pydantic-settings, python-dotenv and tenacity; `src/` imports none of
 them. They inflate the wheel, the SBOM and the CVE surface. Belongs with the
 packaging slice, once the runtime dependency set is settled.
 
+## CI
+
+### [x] Python 3.12 compatibility
+
+**Shipped:** `ruff`, `mypy`, and the test suite run on 3.11 and 3.12, and
+both versions are blocking in CI. Two 3.12 scheduling changes needed code
+fixes, not test changes:
+
+- `TcpServer.stop()` deadlocked because 3.12's `asyncio.Server.wait_closed()`
+  waits for active connection handlers; it now cancels them first.
+- Peer-initiated logout teardown raced the heartbeat task over `_logged_on`.
+  The reader now tears down the session it saw end, and a transport dying
+  while an explicit `disconnect()` is waiting for the Logout reply is
+  treated as a disconnect rather than an `ERROR`.
+
 ## Documentation
 
 ### [ ] Finish the SPEC reconciliation

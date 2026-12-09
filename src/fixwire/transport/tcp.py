@@ -313,13 +313,18 @@ class TcpServer:
         """Stop accepting and close every connection being served."""
         if self._server is None:
             return
-        self._server.close()
-        await self._server.wait_closed()
+        server = self._server
         self._server = None
+        server.close()
 
+        # Cancel handlers *before* waiting for the server to close. Python
+        # 3.12 made ``wait_closed()`` wait for active connection handlers,
+        # so a handler still parked in user code would deadlock this method
+        # (and, in turn, ``fixwire serve`` shutdown).
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
+        await server.wait_closed()
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
