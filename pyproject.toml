@@ -62,7 +62,16 @@ line-length = 88
 src = ["src", "examples"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B"]
+select = [
+    "E", "F", "I", "N", "UP", "B",
+    # Opt-in rules this project has adopted and keeps clean.
+    "RUF005",  # collection literal concatenation
+    "RUF022",  # unsorted __all__
+    "RUF059",  # unused unpacked variable
+    "SIM105",  # contextlib.suppress over try/except/pass
+    "PIE790",  # unnecessary pass
+    "PTH105",  # os.replace -> Path.replace
+]
 
 [tool.mypy]
 python_version = "3.11"
