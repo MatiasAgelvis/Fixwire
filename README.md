@@ -1,118 +1,161 @@
 # FIXwire
 
-FIX 4.4 Protocol Engine in Python
+FIX 4.4 protocol engine for Python: sessions, transports, and the wire — not
+a venue.
 
-## Quick Start
+FIXwire is the session and gateway layer. It speaks FIX 4.4 over TCP or
+WebSocket, runs logon/heartbeat/sequence/resend, persists sequence state, and
+hands application messages to your code. Order books, matching, and market
+data belong to the application; `examples/` shows the seam.
 
-```bash
-# Install mise
-curl https://mise.run | sh
+## What it does
 
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
+- FIX 4.4 session layer: Logon, Logout, Heartbeat/TestRequest, ResendRequest,
+  SequenceReset, Reject
+- Inbound sequence verification, gap detection, and real resend replay from an
+  outbox
+- Transports: TCP, TCP/TLS, WebSocket, WSS, and an in-memory transport for
+  tests; the session never knows which
+- TLS and mTLS with verification on by default; plaintext admission is explicit
+- Repeating groups (market data, parties, logon message types, …)
+- Pluggable `SequenceStore` and `Outbox`: in-memory by default, file-backed
+  when `[storage]` is configured
+- Operator CLI: `fixwire check`, `fixwire serve`, `fixwire healthcheck`
+- TOML + `FIXWIRE_*` configuration, validated at startup
+- Structured logging with an enforced audit taxonomy, JSON or console, with an
+  optional rotating file
+- Distroless container with a built-in healthcheck
 
-# Setup project
-mise install
+## Install
+
+FIXwire is not on PyPI yet. From a checkout:
+
+```sh
+git clone https://github.com/MatiasAgelvis/Fixwire.git
+cd Fixwire
 uv venv
 uv pip install -e ".[dev]"
-
-# Run tests
-mise run test
-
-# Run with coverage
-mise run test-coverage
 ```
 
-## Development
+Requires Python 3.11+.
 
-### Test-Driven Development (TDD)
+## Quick start
 
-We follow TDD to fail early and design better APIs:
+`fixwire.toml`:
 
-1. **Red** — Write a failing test
-2. **Green** — Write minimal code to pass
-3. **Refactor** — Improve while keeping tests green
+```toml
+[transport]
+kind = "tcp"
+host = "0.0.0.0"
+port = 9876
 
-**When writing code:**
-- New features: Write tests first
-- Bug fixes: Write failing test first, then fix
-- See [SPEC.md - Testing Methodology](SPEC.md#testing-methodology)
+[session]
+sender_comp_id = "VENUE"
+target_comp_id = "CLIENT"
 
-### Available Commands
-
-```bash
-mise run test          # All tests
-mise run test-unit     # Unit tests only
-mise run test-core     # Core engine tests
-mise run test-coverage # Tests with coverage
-mise run lint          # Lint with ruff
-mise run format        # Format code
-mise run typecheck     # Type check with mypy
+[server]
+require_tls = false  # demo only
 ```
 
-### Project Structure
-
+```sh
+uv run fixwire check --config fixwire.toml   # validate and print the resolved config
+uv run fixwire serve --config fixwire.toml   # run the acceptor
 ```
-fixwire/
-├── src/fixwire/           # Source code
-│   ├── core/              # FIX engine (parser, serializer, session)
-│   ├── transport/         # WebSocket server/client
-│   ├── client/            # Client component
-│   ├── market/            # Market component
-│   ├── persistence/       # Database models
-│   └── api/               # REST API
-├── tests/                 # Test suite
-│   ├── unit/              # Unit tests
-│   ├── integration/       # Integration tests
-│   └── load/              # Load tests
-└── docs/                  # Documentation
+
+Probes:
+
+```sh
+curl http://127.0.0.1:8080/health/ready
+uv run fixwire healthcheck --config fixwire.toml   # exit 0/1, for containers
+```
+
+## Using the engine
+
+The engine gives you a `FIXServer`; your application gives it a handler.
+
+```python
+from fixwire.core.session import SessionConfig
+from fixwire.server import FIXServer, ServerConfig
+from fixwire.transport import TcpServer
+
+async def handle(session, message):
+    if message.msg_type == "V":       # MarketDataRequest
+        ...                           # build a reply, await session.send(reply)
+
+server = FIXServer(
+    lambda: SessionConfig(sender_comp_id="VENUE", target_comp_id="CLIENT"),
+    ServerConfig(require_tls=False),
+    on_message=handle,
+)
+listener = TcpServer(host="0.0.0.0", port=9876)
+listener.on_connection(server.serve_connection)
+await listener.start()
+```
+
+A complete, runnable example — a toy quote venue and a driver — is in
+`examples/`:
+
+```sh
+python examples/toy_venue.py --port 9876
+python examples/driver.py --port 9876 --symbol EURUSD --seconds 10
 ```
 
 ## Architecture
 
-See [SPEC.md](SPEC.md) for full architecture details.
-
-### Core Components
-
-- **FIXMessage** — Tag-value container for FIX messages
-- **FIXParser** — Deserialize raw bytes to FIXMessage
-- **FIXSerializer** — Serialize FIXMessage to bytes
-- **FIXSession** — Session lifecycle management
-
-## Testing
-
-### Unit Tests
-
-Test components in isolation:
-
-```bash
-mise run test-unit
+```
+FIXServer          owns sessions, admission, on_message
+FIXSessionRunner   one session over one transport: tasks, time, teardown
+FIXSession         pure protocol state machine (no I/O, no tasks)
+Transport          connect/send/receive/close/is_connected/security
+SequenceStore      sequence numbers across restarts
+Outbox             sent messages for real resend
 ```
 
-### Test Coverage
+The boundary rule is in `docs/design/boundaries.md`: a module that needs a
+domain noun (price, order book, instrument) is not core.
 
-```bash
-mise run test-coverage
+## Configuration
+
+One TOML file, environment overrides, validated once at startup. See
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md). For deployment, logging,
+storage, and probes, see [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## Container
+
+A distroless image with a `HEALTHCHECK`:
+
+```sh
+docker build -t fixwire .
+docker run --rm -p 9876:9876 \
+  -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro" fixwire
 ```
 
-Target: 90%+ coverage
+See [docker/README.md](docker/README.md).
 
-### Writing Tests
+## Development
 
-Follow TDD approach:
-1. Write failing test
-2. Implement minimal code to pass
-3. Refactor while keeping tests green
+```sh
+mise install
+uv venv
+uv pip install -e ".[dev]"
+mise run test
+mise run lint
+mise run typecheck
+```
 
-See [SPEC.md - Testing Methodology](SPEC.md#testing-methodology)
+The suite runs on Python 3.11 and 3.12; CI also builds the wheel and the
+container. See [MILESTONES.md](MILESTONES.md) for delivery status and
+[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for known limitations.
 
-## Known Issues
+## Documentation
 
-See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for:
-- Parser edge cases
-- Session recovery improvements
-- Future enhancements
+- [Configuration](docs/CONFIGURATION.md)
+- [Operations](docs/OPERATIONS.md)
+- [Audit logging](docs/AUDIT_LOGGING.md)
+- [FIX 4.4 conformance](docs/FIX44_CONFORMANCE.md)
+- [Known issues](docs/KNOWN_ISSUES.md)
+- [Boundaries](docs/design/boundaries.md)
 
 ## License
 
-MIT
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
