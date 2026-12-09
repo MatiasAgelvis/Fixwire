@@ -217,7 +217,7 @@ class FIXParser:
                     tag=8
                 )
             msg[8] = value
-            return 0, False
+            return False
 
         if tag == 9:  # BodyLength
             try:
@@ -228,16 +228,15 @@ class FIXParser:
                         f"Invalid BodyLength: {value!r}", raw=raw, tag=9
                     ) from None
                 logger.warning("parser.invalid_body_length", raw=redact(raw[:50]))
-                body_length = 0
             else:
                 self.validate_body_length(raw, body_length)
             msg[9] = value
-            return body_length, True
+            return True
 
         if tag == 10:  # CheckSum
             msg[10] = value
             self.validate_checksum(raw)  # Raises in strict, returns bool in non-strict
-            return 0, False
+            return False
 
         return None
 
@@ -343,7 +342,6 @@ class FIXParser:
 
         # Parse each field. Groups need lookahead, so this walks an index
         # rather than the list: a known count tag consumes what follows it.
-        body_length = 0
         in_body = False
         tag_count = 0
         index = 0
@@ -384,9 +382,9 @@ class FIXParser:
                 )
 
             # Handle special tags
-            result = self._handle_special_tag(tag, value, msg, raw)
-            if result is not None:
-                body_length, in_body = result
+            special = self._handle_special_tag(tag, value, msg, raw)
+            if special is not None:
+                in_body = special
                 continue
 
             # All other tags are in the body
