@@ -20,6 +20,9 @@ the application (or a thin adapter module), for example:
     ...
     await ws_server.stop()
     await fix_server.stop()
+
+Pass ``on_message=handler`` to give application messages somewhere to go;
+the handler receives the session, so it can answer on the same connection.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import Any
 
 import structlog
 
@@ -36,6 +40,12 @@ from fixwire.runner import FIXSessionRunner
 from fixwire.transport import Transport
 
 logger = structlog.get_logger()
+
+# Called for every inbound message the session accepts — session-level
+# messages included, so a dispatcher filters by MsgType. The session is passed
+# so the handler can reply on the same connection; a coroutine return value is
+# awaited off the receive path.
+MessageHandler = Callable[[FIXSession, FIXMessage], Any]
 
 
 @dataclass
@@ -60,6 +70,7 @@ class FIXServer:
         self,
         config_factory: Callable[[], SessionConfig],
         config: ServerConfig | None = None,
+        on_message: MessageHandler | None = None,
     ) -> None:
         """Initialize the server.
 
@@ -67,8 +78,13 @@ class FIXServer:
             config_factory: Builds a fresh ``SessionConfig`` per session
                 (each session needs its own state).
             config: Server-wide settings; defaults to ``ServerConfig()``.
+            on_message: Optional application handler, called with the
+                session and the inbound message. Without it the server is a
+                session endpoint only: session traffic is answered by
+                ``FIXSession``, application traffic has nowhere to go.
         """
         self._config_factory = config_factory
+        self._on_message = on_message
         self.config = config if config is not None else ServerConfig()
         self._engines: set[FIXSessionRunner] = set()
         # Live identities, keyed by (peer SenderCompID, peer TargetCompID).
@@ -111,6 +127,11 @@ the transport is closed instead.
 
         engine = FIXSessionRunner(FIXSession(self._session_config()), transport)
         engine.session.on_logon_request(lambda msg: self._admit(msg, engine))
+        handler = self._on_message
+        if handler is not None:
+            engine.session.on_message(
+                lambda msg: handler(engine.session, msg)
+            )
         self._engines.add(engine)
         try:
             await engine.accept()

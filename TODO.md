@@ -24,13 +24,18 @@ misread: market data, allocations (78), multi-leg orders (555), and Logon's
 **Remaining:** only the five registered groups are understood. Unknown count
 tags stay flat, deliberately.
 
-### [ ] `FIXServer` has no application hook
+### [x] `FIXServer` application hook
 
-`serve_connection` creates the session and registers only an admission
-validator. An inbound application message reaches `notify_callbacks` with an
-empty callback list and is dropped, so `fixwire serve` is a mute acceptor.
-Add `on_message=` (session plus message) so the server can route application
-traffic without every caller re-implementing the registry.
+**Shipped:** `FIXServer(config_factory, config=..., on_message=handler)`. The
+handler receives `(session, message)` — the session is passed so it can reply
+on the same connection — and may be sync or async. It sees every accepted
+message, session-level ones included, so a dispatcher filters by `MsgType`.
+Without a handler the server stays a session endpoint: `FIXSession` answers
+session traffic, application traffic has nowhere to go.
+
+**Not done:** `fixwire serve` still passes no handler. Routing application
+messages needs a domain layer to route to, which is application work
+(`docs/design/boundaries.md`).
 
 ## Packaging (M7)
 
