@@ -45,7 +45,7 @@ class TestFIXParserBasic:
             35: "D", 49: "CLIENT01", 56: "MARKET01",
             34: "1", 52: "20231220-14:30:00.000"
         }
-        original, raw = build_raw_message(base_message)
+        _original, raw = build_raw_message(base_message)
 
         # Act
         messages = self.parser.parse(raw)
@@ -152,7 +152,7 @@ class TestFIXParserBuffering:
     def test_reset_parser(self):
         """Test parser reset clears buffer."""
         # Arrange
-        original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
+        _original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
         self.parser.parse(raw[:50])
 
         # Act
@@ -164,7 +164,7 @@ class TestFIXParserBuffering:
     def test_buffer_size(self):
         """Test buffer size tracking."""
         # Arrange
-        original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
+        _original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
 
         # Act
         assert self.parser.buffer_size == 0
@@ -297,7 +297,7 @@ class TestFIXParserChecksumValidation:
     def test_checksum_valid(self):
         """Validate checksum on valid message."""
         # Arrange
-        original, raw = build_raw_message({
+        _original, raw = build_raw_message({
             35: "A", 49: "CLIENT", 56: "SERVER",
             34: "1", 98: "0", 108: "30"
         })
@@ -311,7 +311,7 @@ class TestFIXParserChecksumValidation:
     def test_checksum_strict_invalid_raises(self):
         """Strict mode raises on invalid checksum."""
         # Arrange: setup a base message and corrupt the checksum
-        original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
+        _original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
         raw = raw[:-4] + b"999" + SOH.encode()  # Corrupt checksum
 
         # Act & Assert
@@ -322,7 +322,7 @@ class TestFIXParserChecksumValidation:
         """Non-strict mode returns False on invalid checksum."""
         # Arrange
         parser = FIXParser(ParserConfig(strict=False))
-        original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
+        _original, raw = build_raw_message({35: "D", 49: "C1", 56: "M1"})
         raw = raw[:-4] + b"999\x01"  # Corrupt checksum
 
         # Act
@@ -400,7 +400,7 @@ class TestFIXParserStrictMode:
     def test_validate_message_valid(self):
         """Validate a valid message."""
         # Arrange
-        original, raw = build_raw_message({
+        _original, raw = build_raw_message({
             35: "D", 49: "CLIENT", 56: "SERVER",
             34: "1", 52: "20231220-14:30:00.000"
         })
