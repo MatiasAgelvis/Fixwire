@@ -64,13 +64,15 @@ fixes, not test changes:
 
 ## Documentation
 
-### [ ] Finish the SPEC reconciliation
+### [x] Finish the SPEC reconciliation
 
-The Quick Summary and Overview now describe the engine. The architecture
-sections below them (project structure tree, REST API and CLI boxes,
-PostgreSQL/Redis components) still describe an application that is not being
-built. Rewrite or mark them as application-level, per
-`docs/design/boundaries.md`.
+**Shipped:** `SPEC.md` opens with a document-status banner separating the
+engine from the original full-application vision. The architecture diagrams,
+component responsibilities, project structure, dependencies, deployment, HTTP
+surface, observability, transport interface, testing strategy, and quick
+start describe what ships; client, matching venue, REST, PostgreSQL, and
+Redis are marked application-level. The empty `fixwire/api`, `fixwire/client`,
+and `fixwire/market` packages were removed from the wheel.
 
 ## Server Side
 

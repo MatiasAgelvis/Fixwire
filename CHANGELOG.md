@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- FIX 4.4 session engine: Logon, Logout, Heartbeat/TestRequest, ResendRequest,
+  SequenceReset, Reject; inbound sequence verification and gap handling.
+- Real resend replay from a write-ahead outbox, with GapFill for
+  administrative, pruned, and unreadable records.
+- Transports: TCP, TCP/TLS, WebSocket, WSS, and an in-memory transport. TLS and
+  mTLS with verification on by default.
+- Repeating groups: market data entries, related symbols, party IDs, logon
+  message types, and nested groups.
+- Pluggable `SequenceStore` and `Outbox`; file-backed implementations.
+- `FIXServer` with admission control, duplicate-logon rejection, a session
+  registry, and an `on_message` application hook.
+- Operator CLI: `fixwire check`, `fixwire serve`, `fixwire healthcheck`.
+- TOML configuration with environment overrides, validated at startup,
+  including `[storage]`, `[health]`, and a file logging sink with rotation.
+- Health endpoints `/health/live` and `/health/ready`.
+- Structured audit logging with an enforced taxonomy; structlog and stdlib
+  records share one destination.
+- Distroless container image with a built-in healthcheck.
+- Examples: acceptor, initiator, toy market-data venue, and a driver.
+- CI on Python 3.11 and 3.12: lint, types, tests, wheel install smoke test,
+  and container build.
+
+### Changed
+
+- Runtime dependencies reduced to `pydantic`, `structlog`, and `websockets`.
+- License changed to Apache-2.0, adding an express patent grant and a patent
+  retaliation clause. See `LICENSE` and `NOTICE`.
+- `TcpServer.stop()` cancels connection handlers before `wait_closed()`,
+  fixing a Python 3.12 shutdown deadlock.
+- A transport that dies during an explicit `disconnect()` now ends
+  `DISCONNECTED` instead of `ERROR`.
+
+### Fixed
+
+- Peer-initiated Logout teardown no longer races the heartbeat task.

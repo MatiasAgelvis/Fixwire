@@ -195,8 +195,9 @@ replace it with a real server instead of extending this one. Keeping the
 dependences out is deliberate — the wheel should not carry a web framework
 for two read-only probes.
 
-> The container `HEALTHCHECK` lands with the image, in M7. Distroless has no
-> `curl`, so it will use a small `fixwire` subcommand rather than shelling out.
+> The container `HEALTHCHECK` ships in the image; see `docker/README.md`.
+> Distroless has no `curl`, so it uses `fixwire healthcheck` rather than
+> shelling out.
 
 ### Checking it
 
@@ -212,8 +213,8 @@ The address comes from `[health]`, so the check follows the configuration;
 address of `0.0.0.0` is translated to `127.0.0.1`, because a listen address
 is not a destination.
 
-The command exists so the image needs no shell tools. The Dockerfile lands
-in M7; distroless requires the exec form:
+The command exists so the image needs no shell tools. The Dockerfile uses the
+exec form:
 
 ```dockerfile
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
