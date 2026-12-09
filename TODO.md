@@ -48,26 +48,18 @@ packaging slice, once the runtime dependency set is settled.
 
 ## CI
 
-### [ ] Python 3.12 compatibility
+### [x] Python 3.12 compatibility
 
-`ruff`, `mypy`, and the test suite pass on 3.11. CI runs 3.11 as the
-blocking gate and 3.12 as non-blocking (`continue-on-error`).
+**Shipped:** `ruff`, `mypy`, and the test suite run on 3.11 and 3.12, and
+both versions are blocking in CI. Two 3.12 scheduling changes needed code
+fixes, not test changes:
 
-A 3.12-only deadlock in `TcpServer.stop()` was fixed: 3.12's
-`asyncio.Server.wait_closed()` waits for active connection handlers, so
-`stop()` now cancels them before waiting. Four teardown races remain on
-3.12:
-
-- `tests/integration/test_runner_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_websocket`
-- `tests/integration/test_tcp_e2e.py::test_two_runners_exchange_logon_heartbeat_logout_over_tcp`
-- `tests/integration/test_tcp_e2e.py::test_a_tcp_session_can_run_over_tls`
-- `tests/unit/test_runner.py::TestFIXSessionRunnerTeardown::test_peer_initiated_logout_tears_down_engine`
-
-They expect a final `DISCONNECTED` but observe `ERROR` (or a transport that
-never closes), with `runner.task_error: Transport not connected` in the
-writer during shutdown. Decide whether this is a 3.12 scheduling change or
-a latent teardown race that 3.11 happens to miss. Once green, promote 3.12
-to the blocking matrix and tighten `requires-python` accordingly.
+- `TcpServer.stop()` deadlocked because 3.12's `asyncio.Server.wait_closed()`
+  waits for active connection handlers; it now cancels them first.
+- Peer-initiated logout teardown raced the heartbeat task over `_logged_on`.
+  The reader now tears down the session it saw end, and a transport dying
+  while an explicit `disconnect()` is waiting for the Logout reply is
+  treated as a disconnect rather than an `ERROR`.
 
 ## Documentation
 
