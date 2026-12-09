@@ -70,6 +70,8 @@ def _common_parser() -> argparse.ArgumentParser:
     # None when absent, so the flag can only turn JSON on, never off.
     common.add_argument("--log-json", action="store_true", default=None,
                         help="Log JSON instead of the console renderer")
+    common.add_argument("--log-file", type=Path, default=None, metavar="PATH",
+                        help="Write logs to this file (overrides the file)")
     return common
 
 
@@ -131,8 +133,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(resolved, indent=2))
         return EXIT_OK
 
-    configure_logging(level=getattr(logging, config.log.level),
-                      json=config.log.json_output)
+    configure_logging(
+        level=getattr(logging, config.log.level),
+        json=config.log.json_output,
+        logfile=config.log.file,
+        max_bytes=config.log.max_bytes,
+        backup_count=config.log.backup_count,
+    )
     try:
         asyncio.run(_serve(config))
     except KeyboardInterrupt:
@@ -201,6 +208,8 @@ def _apply_overrides(
         log["level"] = args.log_level
     if args.log_json is not None:
         log["json_output"] = args.log_json
+    if args.log_file is not None:
+        log["file"] = args.log_file
 
     try:
         return AppConfig.model_validate(data)
