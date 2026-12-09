@@ -1,0 +1,83 @@
+"""Subscribe to the toy venue and print the quotes it publishes.
+
+    python examples/driver.py --transport tcp --port 9876 --symbol EURUSD
+
+Logs on, sends one MarketDataRequest, prints each snapshot until the time
+runs out (or Ctrl-C), then logs out.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import signal
+
+import structlog
+
+from common import add_connection_args, initiator_transport
+from fixwire.core.message import FIXMessage
+from fixwire.core.session import FIXSession, SessionConfig
+from fixwire.core.tags import MsgType, Tags
+from fixwire.logging import configure_logging
+from fixwire.runner import FIXSessionRunner
+from toy_venue import market_data_request
+
+logger = structlog.get_logger()
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_connection_args(parser)
+    parser.add_argument("--symbol", default="EURUSD")
+    parser.add_argument(
+        "--seconds", type=float, default=5.0,
+        help="How long to listen (default: 5)",
+    )
+    return parser.parse_args()
+
+
+def _print_snapshot(msg: FIXMessage) -> None:
+    """Print a market data full refresh; ignore session traffic."""
+    if msg.msg_type != MsgType.MARKET_DATA_SNAPSHOT_FULL_REFRESH:
+        return
+    entries = {
+        entry[Tags.MD_ENTRY_TYPE]: entry[Tags.MD_ENTRY_PX]
+        for entry in msg.group(Tags.NO_MD_ENTRIES)
+    }
+    print(
+        f"{msg.get(Tags.SYMBOL)}  bid={entries.get('0', '-')}  "
+        f"ask={entries.get('1', '-')}  seq={msg.sequence}",
+        flush=True,
+    )
+
+
+async def main() -> None:
+    args = parse_args()
+    configure_logging()
+
+    session = FIXSession(
+        SessionConfig(sender_comp_id="CLIENT", target_comp_id="VENUE")
+    )
+    session.on_message(_print_snapshot)
+    runner = FIXSessionRunner(session, initiator_transport(args))
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+
+    await runner.connect()
+    await session.send(market_data_request(args.symbol))
+    logger.info("example.driver.subscribed", symbol=args.symbol)
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), timeout=args.seconds)
+
+    await runner.disconnect()
+    logger.info("example.driver.done")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
