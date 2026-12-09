@@ -418,3 +418,46 @@ outbox_dir = "{tmp_path / 'outbox'}"
         records = await restarted.outbox.get_records(("SERVER", "CLIENT"), 1)
         assert [seq for seq, _ in records] == [1]
         assert b"35=0" in records[0][1]
+
+
+class TestLogSettings:
+    """A file sink is opt-in; rotation without one is refused."""
+
+    def test_a_file_destination_and_rotation_are_accepted(self, tmp_path):
+        # Arrange
+        text = PLAINTEXT + f"""
+[log]
+file = "{tmp_path / 'fixwire.log'}"
+max_bytes = 1024
+backup_count = 3
+"""
+
+        # Act
+        config = load_config(_write(tmp_path, text), environ={})
+
+        # Assert
+        assert config.log.file == tmp_path / "fixwire.log"
+        assert config.log.max_bytes == 1024
+        assert config.log.backup_count == 3
+
+    def test_rotation_without_a_file_is_refused(self, tmp_path):
+        """stdout cannot rotate; reject rather than ignore the setting."""
+        text = PLAINTEXT + "\n[log]\nmax_bytes = 1024\n"
+
+        with pytest.raises(ConfigError, match="max_bytes"):
+            load_config(_write(tmp_path, text), environ={})
+
+    def test_a_negative_rotation_size_is_refused(self, tmp_path):
+        text = PLAINTEXT + '\n[log]\nfile = "fixwire.log"\nmax_bytes = -1\n'
+
+        with pytest.raises(ConfigError, match="max_bytes"):
+            load_config(_write(tmp_path, text), environ={})
+
+    def test_the_log_file_can_come_from_the_environment(self, tmp_path):
+        """Every key should be reachable without editing the file."""
+        config = load_config(
+            _write(tmp_path, PLAINTEXT),
+            environ={"FIXWIRE_LOG__FILE": str(tmp_path / "fixwire.log")},
+        )
+
+        assert config.log.file == tmp_path / "fixwire.log"
