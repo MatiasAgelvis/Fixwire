@@ -109,7 +109,8 @@ class FIXParser:
         # Check for invalid BeginString (8=non-FIX)
         if len(self._buffer) > 3 and self._buffer[:2] == b"8=":
             if self.config.strict:
-                begin_string = self._buffer.split(SOH.encode())[0].decode(errors="replace")
+                head = self._buffer.split(SOH.encode())[0]
+                begin_string = head.decode(errors="replace")
                 raise FIXParseError(
                     f"Invalid BeginString: {begin_string}",
                     raw=bytes(self._buffer),
@@ -190,7 +191,9 @@ class FIXParser:
         logger.warning("parser.message_too_large", size=size, max=max_size)
         self._buffer.clear()
 
-    def _handle_special_tag(self, tag: int, value: str, msg: FIXMessage, raw: bytes) -> tuple[int, bool] | None:
+    def _handle_special_tag(
+        self, tag: int, value: str, msg: FIXMessage, raw: bytes
+    ) -> bool | None:
         """Handle special tags (BeginString, BodyLength, CheckSum).
 
         Args:
@@ -200,7 +203,8 @@ class FIXParser:
             raw: Raw message bytes.
 
         Returns:
-            Tuple of (body_length, in_body) if special tag handled, None otherwise.
+            Whether following tags are in the body when the tag was special,
+            or ``None`` when it was not.
 
         Raises:
             FIXParseError: If invalid BeginString.
@@ -213,7 +217,7 @@ class FIXParser:
                     tag=8
                 )
             msg[8] = value
-            return 0, False
+            return False
 
         if tag == 9:  # BodyLength
             try:
@@ -224,16 +228,15 @@ class FIXParser:
                         f"Invalid BodyLength: {value!r}", raw=raw, tag=9
                     ) from None
                 logger.warning("parser.invalid_body_length", raw=redact(raw[:50]))
-                body_length = 0
             else:
                 self.validate_body_length(raw, body_length)
             msg[9] = value
-            return body_length, True
+            return True
 
         if tag == 10:  # CheckSum
             msg[10] = value
             self.validate_checksum(raw)  # Raises in strict, returns bool in non-strict
-            return 0, False
+            return False
 
         return None
 
@@ -339,7 +342,6 @@ class FIXParser:
 
         # Parse each field. Groups need lookahead, so this walks an index
         # rather than the list: a known count tag consumes what follows it.
-        body_length = 0
         in_body = False
         tag_count = 0
         index = 0
@@ -380,9 +382,9 @@ class FIXParser:
                 )
 
             # Handle special tags
-            result = self._handle_special_tag(tag, value, msg, raw)
-            if result is not None:
-                body_length, in_body = result
+            special = self._handle_special_tag(tag, value, msg, raw)
+            if special is not None:
+                in_body = special
                 continue
 
             # All other tags are in the body
@@ -561,7 +563,9 @@ class FIXParser:
             extracted = int(raw[idx + 3:idx + 6])
         except (ValueError, IndexError):
             if self.config.strict:
-                raise FIXParseError("Invalid checksum format", raw=raw, tag=10) from None
+                raise FIXParseError(
+                    "Invalid checksum format", raw=raw, tag=10
+                ) from None
             logger.warning("parser.invalid_checksum_format", raw=redact(raw[:50]))
             return False
 

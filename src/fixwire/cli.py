@@ -140,12 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         max_bytes=config.log.max_bytes,
         backup_count=config.log.backup_count,
     )
-    try:
+    # Platforms without signal handlers land here instead of on the
+    # graceful path; the listener and the server still stop.
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_serve(config))
-    except KeyboardInterrupt:
-        # Platforms without signal handlers land here instead of on the
-        # graceful path; the listener and the server still stop.
-        pass
     return EXIT_OK
 
 

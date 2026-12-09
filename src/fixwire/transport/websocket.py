@@ -363,7 +363,6 @@ class WebSocketTransportAdapter:
         satisfy the ``Transport`` protocol and to give the engine a single
         uniform entry point.
         """
-        pass
 
     @property
     def is_connected(self) -> bool:

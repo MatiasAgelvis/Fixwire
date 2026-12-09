@@ -8,6 +8,7 @@ and these tests are the proof.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 import pytest
 
@@ -98,10 +99,8 @@ async def _run_handshake(
     await asyncio.sleep(0.05)
 
     shutdown_server.set()
-    try:
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(server_runner.disconnect(), timeout=2.0)
-    except TimeoutError:
-        pass
     await client_runner.disconnect()
 
     assert client_session.status == SessionStatus.DISCONNECTED

@@ -74,7 +74,10 @@ class FIXMessage:
         sender = self._tags.get(Tags.SENDER_COMP_ID, "?")
         target = self._tags.get(Tags.TARGET_COMP_ID, "?")
         seq = self._tags.get(Tags.MSG_SEQ_NUM, "?")
-        return f"FIXMessage(type={msg_type}, sender={sender}, target={target}, seq={seq})"
+        return (
+            f"FIXMessage(type={msg_type}, sender={sender}, "
+            f"target={target}, seq={seq})"
+        )
 
     def __str__(self) -> str:
         """Human-readable representation."""
@@ -402,7 +405,7 @@ class FIXMessage:
 
     @property
     def order_status(self) -> str:
-        """Current order status: 0=New, 1=Partial, 2=Filled, 4=Cancelled, etc. (Tag 39)."""
+        """Order status: 0=New, 1=Partial, 2=Filled, 4=Cancelled, etc. (Tag 39)."""
         return self.get(Tags.ORD_STATUS)
 
     @property

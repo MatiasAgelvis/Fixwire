@@ -27,12 +27,12 @@ from fixwire.transport.websocket import (
 )
 
 __all__ = [
-    "Transport",
-    "TransportSecurity",
     "InMemoryTransport",
     "TcpServer",
     "TcpTransport",
     "TcpTransportAdapter",
+    "Transport",
+    "TransportSecurity",
     "WebSocketServer",
     "WebSocketTransport",
     "WebSocketTransportAdapter",

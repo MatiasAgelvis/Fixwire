@@ -13,6 +13,7 @@ sign-off for M1.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
 
 import pytest
@@ -115,10 +116,8 @@ async def test_two_runners_exchange_logon_heartbeat_logout_over_websocket(
 
     # Drive the server-side shutdown, then the client-side
     shutdown_server.set()
-    try:
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(server_runner.disconnect(), timeout=2.0)
-    except TimeoutError:
-        pass
     await client_runner.disconnect()
 
     # Final assertions: both ended DISCONNECTED

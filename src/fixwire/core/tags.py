@@ -437,8 +437,9 @@ STANDARD_HEADER_ORDER: list[int] = [
     43, 97, 52, 122, 212, 213, 347, 369, 370,
 ]
 
-# Common header tags present in every FIX message
-HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]  # MsgType, Sender, Target, SeqNum, SendingTime
+# Common header tags present in every FIX message:
+# MsgType, SenderCompID, TargetCompID, MsgSeqNum, SendingTime.
+HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]
 
 # Required tags for message types (header + message-specific).
 #
@@ -448,21 +449,21 @@ HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]  # MsgType, Sender, Target, SeqNum
 # (OrderQty depends on OrdType), and the session deliberately never reads
 # them. Moving one into enforcement would break a legal message.
 REQUIRED_TAGS: dict[str, list[int]] = {
-    "0": HEADER_TAGS,  # Heartbeat
-    "1": HEADER_TAGS + [112],  # TestRequest
-    "2": HEADER_TAGS + [7, 16],  # ResendRequest
-    "3": HEADER_TAGS + [45],  # Reject (371/372 are optional per spec)
-    "4": HEADER_TAGS + [36],  # SequenceReset (123 is optional)
-    "5": HEADER_TAGS,  # Logout
-    "A": HEADER_TAGS + [98, 108],  # Logon
-    "D": HEADER_TAGS + [11, 21, 55, 54, 38, 40],  # NewOrderSingle
-    "F": HEADER_TAGS + [11, 37, 41, 54],  # OrderCancelRequest
-    "G": HEADER_TAGS + [11, 41, 38, 40],  # OrderCancelReplaceRequest
-    "8": HEADER_TAGS + [11, 17, 150, 39, 55, 54],  # ExecutionReport
-    "9": HEADER_TAGS + [11, 37, 41, 39, 102],  # OrderCancelReject
-    "V": HEADER_TAGS + [262, 263, 264, 265, 267],  # MarketDataRequest
-    "W": HEADER_TAGS + [262, 55, 268],  # MarketDataSnapshotFullRefresh
-    "X": HEADER_TAGS + [262, 268],  # MarketDataIncrementalRefresh
+    "0": [*HEADER_TAGS],  # Heartbeat
+    "1": [*HEADER_TAGS, 112],  # TestRequest
+    "2": [*HEADER_TAGS, 7, 16],  # ResendRequest
+    "3": [*HEADER_TAGS, 45],  # Reject (371/372 are optional per spec)
+    "4": [*HEADER_TAGS, 36],  # SequenceReset (123 is optional)
+    "5": [*HEADER_TAGS],  # Logout
+    "A": [*HEADER_TAGS, 98, 108],  # Logon
+    "D": [*HEADER_TAGS, 11, 21, 55, 54, 38, 40],  # NewOrderSingle
+    "F": [*HEADER_TAGS, 11, 37, 41, 54],  # OrderCancelRequest
+    "G": [*HEADER_TAGS, 11, 41, 38, 40],  # OrderCancelReplaceRequest
+    "8": [*HEADER_TAGS, 11, 17, 150, 39, 55, 54],  # ExecutionReport
+    "9": [*HEADER_TAGS, 11, 37, 41, 39, 102],  # OrderCancelReject
+    "V": [*HEADER_TAGS, 262, 263, 264, 265, 267],  # MarketDataRequest
+    "W": [*HEADER_TAGS, 262, 55, 268],  # MarketDataSnapshotFullRefresh
+    "X": [*HEADER_TAGS, 262, 268],  # MarketDataIncrementalRefresh
 }
 
 
