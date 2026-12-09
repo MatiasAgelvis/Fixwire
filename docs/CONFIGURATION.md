@@ -94,6 +94,24 @@ should be told at startup.
 | `host` | `"127.0.0.1"` | Bind address. The probe comes from the orchestrator, not the network. |
 | `port` | `8080` | Probe port |
 
+### `[storage]`
+
+Where sequence numbers and outbound messages live between runs. The two
+directories are independent: unset means that state stays in memory, so a
+restart begins at sequence 1.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sequence_dir` | — | Directory for per-session sequence files. Unset keeps them in memory. |
+| `outbox_dir` | — | Directory for per-session outbound journals. Unset keeps them in memory. |
+| `outbox_max_messages` | `10000` | Outbound messages retained per session; must be at least `2` |
+| `fsync` | `false` | Flush each write to disk. Survives power loss at ~1 ms per message. |
+
+Both stores are keyed by session identity, so one process uses one instance
+of each no matter how many connections it serves. Set `fsync = true` when a
+power loss must not lose a sequence advance; without it a process crash is
+still survived (atomic rename), but a machine failure is not.
+
 ## Example
 
 ```toml
@@ -120,6 +138,11 @@ ca_file = "/etc/fixwire/ca.pem"
 cert_file = "/etc/fixwire/bank01.pem"
 key_file = "/etc/fixwire/bank01.key"
 require_client_cert = true
+
+[storage]
+sequence_dir = "/var/lib/fixwire/sequences"
+outbox_dir = "/var/lib/fixwire/outbox"
+fsync = true
 ```
 
 ## Environment overrides
@@ -189,9 +212,5 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
 
 ## Not configurable yet
 
-- **Sequence and outbox persistence.** Both live in memory today, so a
-  restarted process begins at sequence 1. `fixwire.persistence` has
-  file-backed stores; wiring them to `[session]` is the next configuration
-  step and belongs with `OPERATIONS.md`.
 - **Credentials.** FIX 4.4 `Username`/`Password` (553/554) are not read from
   the file yet.
