@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "FIX 4.4 Protocol Engine"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 authors = [{ name = "Matias Agelvis" }]
 keywords = ["fix", "fix44", "finance", "trading", "asyncio"]
 classifiers = [
