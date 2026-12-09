@@ -19,6 +19,29 @@ Pass `--transport ws` to **both** sides to run the same session over
 WebSocket. `--heartbeat 1` makes the keepalive visible instead of waiting
 five seconds per beat.
 
+## Market data demo
+
+The venue is the "brain" the bare acceptor lacks: a toy quote server that
+answers MarketDataRequest and drives a random-walk price.
+
+```sh
+# terminal 1 — the venue (quotes EURUSD by default)
+python examples/toy_venue.py --port 9876 --interval 1
+
+# terminal 2 — subscribe and print the quotes
+python examples/driver.py --port 9876 --symbol EURUSD --seconds 10
+```
+
+The driver logs on, sends one MarketDataRequest, prints each
+MarketDataSnapshotFullRefresh, then logs out. Try `--symbols EURUSD,GBPUSD`
+on the venue and subscribe to either. The venue refuses orders politely
+(`example.venue.trading_not_enabled`): it quotes, it does not trade.
+
+This is the first example that sends **application** messages, so it exercises
+`FIXServer.on_message`, repeating groups (`NoMDEntries`), and the same session
+machinery as above. `tests/integration/test_demo_e2e.py` proves the path over
+a real TCP socket.
+
 ## What you should see
 
 - **Acceptor:** `session.logon_received`, then `session.state_change` to
@@ -43,8 +66,9 @@ M3 path, and it is deliberately not wired into a demo.
 - **Not secure.** `ServerConfig.require_tls` is `True` by default; the
   example turns it off because a local demo has no certificates. Anything
   another machine can reach should leave it on.
-- **Not an application.** Only session messages travel (Logon, Heartbeat,
-  Logout). Orders belong to the API layer, which does not exist yet.
+- **Not an application, except the venue.** `toy_venue.py` is deliberately
+  the smallest application that can answer: a quote server with no order
+  book, risk, or settlement. Orders belong to a real API layer.
 - **Not the entrypoint.** M7 ships `fixwire serve` with a config file and a
   health endpoint; these scripts are the preview.
 

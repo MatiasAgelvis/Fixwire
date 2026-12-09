@@ -5,6 +5,7 @@ import contextlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,6 +13,12 @@ import pytest
 
 from fixwire.core.message import FIXMessage
 from fixwire.core.parser import FIXParser
+
+# The examples are scripts, not an installed package. Put their directory on
+# the path so tests can import the toy venue and the price walk.
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+if str(EXAMPLES) not in sys.path:
+    sys.path.insert(0, str(EXAMPLES))
 
 
 @pytest.fixture
