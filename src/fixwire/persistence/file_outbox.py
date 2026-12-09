@@ -189,7 +189,7 @@ class FileOutbox:
                 handle.flush()
                 if self._fsync:
                     os.fsync(handle.fileno())
-            os.replace(temporary_path, path)
+            temporary_path.replace(path)
         except OSError as exc:
             temporary_path.unlink(missing_ok=True)
             raise OutboxError(f"Cannot rewrite {path}: {exc}") from exc
