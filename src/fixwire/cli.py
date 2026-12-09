@@ -33,6 +33,7 @@ from fixwire.config import (
     LOG_LEVELS,
     AppConfig,
     ConfigError,
+    build_storage,
     format_validation_error,
     load_config,
 )
@@ -228,6 +229,7 @@ def _resolved(config: AppConfig) -> dict[str, Any]:
         },
         "session": config.session.model_dump(mode="json"),
         "server": config.server.model_dump(mode="json"),
+        "storage": config.storage.model_dump(mode="json"),
         "health": (
             {
                 "enabled": True,
@@ -246,8 +248,9 @@ def _resolved(config: AppConfig) -> dict[str, Any]:
 
 async def _serve(config: AppConfig) -> None:
     """Run the acceptor until a signal arrives."""
+    storage = build_storage(config)
     fix_server = FIXServer(
-        lambda: config.session_config(SessionRole.ACCEPTOR),
+        lambda: config.session_config(SessionRole.ACCEPTOR, storage=storage),
         config.server_config(),
     )
     listener = await _start_listener(config, fix_server.serve_connection)
