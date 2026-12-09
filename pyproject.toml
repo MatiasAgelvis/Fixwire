@@ -2,49 +2,47 @@
 name = "fixwire"
 version = "0.1.0"
 description = "FIX 4.4 Protocol Engine"
+readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Matias Agelvis" }]
+keywords = ["fix", "fix44", "finance", "trading", "asyncio"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial",
+    "Typing :: Typed",
+]
 
+# Runtime dependencies are what ``src/fixwire`` imports. Keep this list
+# honest: every extra entry inflates the wheel, the SBOM, and the CVE surface.
 dependencies = [
-    # Async Framework
-    "uvicorn[standard]>=0.24.0",
-    "fastapi>=0.104.0",
-    "websockets>=13.0",
-    
-    # Data Validation
     "pydantic>=2.5.0",
-    "pydantic-settings>=2.1.0",
-    
-    # Database
-    "sqlalchemy[asyncio]>=2.0.23",
-    "asyncpg>=0.29.0",
-    "alembic>=1.13.0",
-    
-    # Caching
-    "redis[hiredis]>=5.0.0",
-    
-    # Utilities
     "structlog>=23.2.0",
-    "python-dotenv>=1.0.0",
-    "tenacity>=8.2.0",
+    "websockets>=13.0",
 ]
 
 [project.scripts]
 fixwire = "fixwire.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/MatiasAgelvis/Fixwire"
+Repository = "https://github.com/MatiasAgelvis/Fixwire"
+
 [project.optional-dependencies]
 dev = [
-    # Testing
     "pytest>=7.4.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
     "pytest-xdist>=3.5.0",
-    
-    # Code Quality
     "ruff>=0.1.0",
     "mypy>=1.7.0",
-    
-    # Database Testing
-    "aiosqlite>=0.19.0",
 ]
 
 [build-system]

@@ -58,8 +58,29 @@ jobs:
           python-version: "3.11"
           enable-cache: true
       - run: uv build
+      - name: Install the wheel and run the CLI
+        run: |
+          uv venv /tmp/wheel-smoke
+          uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
+          /tmp/wheel-smoke/bin/fixwire --help
       - uses: actions/upload-artifact@v4
         with:
           name: fixwire-dist
           path: dist/*
           if-no-files-found: error
+
+  docker:
+    name: Build container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t fixwire:ci .
+      - name: Smoke-test the image
+        run: docker run --rm fixwire:ci --help
+      - name: Validate the example config in the image
+        run: >-
+          docker run --rm
+          -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro"
+          fixwire:ci check --config /etc/fixwire/fixwire.toml

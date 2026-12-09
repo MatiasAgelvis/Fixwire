@@ -1,0 +1,30 @@
+# Example configuration for the container image.
+#
+# Mount it at /etc/fixwire/fixwire.toml:
+#   docker run ... \
+#     -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro" fixwire
+
+[log]
+level = "INFO"
+json_output = true
+
+[transport]
+kind = "tcp"
+host = "0.0.0.0"
+port = 9876
+
+[session]
+sender_comp_id = "VENUE"
+target_comp_id = "CLIENT"
+heartbeat_interval = 30
+
+[server]
+# Demo only: the image ships no certificates. Use TLS in production.
+require_tls = false
+
+[health]
+enabled = true
+# The container HEALTHCHECK probes loopback. Kubernetes or an external
+# prober needs "0.0.0.0" and a network policy around the port.
+host = "127.0.0.1"
+port = 8080

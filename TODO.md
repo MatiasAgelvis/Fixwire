@@ -39,12 +39,13 @@ messages needs a domain layer to route to, which is application work
 
 ## Packaging (M7)
 
-### [ ] Trim unused runtime dependencies
+### [x] Trim unused runtime dependencies
 
-`pyproject.toml` declares fastapi, uvicorn, sqlalchemy, asyncpg, alembic,
-redis, pydantic-settings, python-dotenv and tenacity; `src/` imports none of
-them. They inflate the wheel, the SBOM and the CVE surface. Belongs with the
-packaging slice, once the runtime dependency set is settled.
+**Shipped:** the wheel declares only what `src/fixwire` imports: `pydantic`,
+`structlog`, `websockets`. Removed uvicorn, fastapi, pydantic-settings,
+sqlalchemy, asyncpg, alembic, redis, python-dotenv, tenacity, and the unused
+`aiosqlite` dev dependency. The wheel installs into a fresh venv and
+`fixwire --help` works; the suite passes in isolated 3.11 and 3.12 envs.
 
 ## CI
 
