@@ -8,8 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from fixwire.config import ConfigError, load_config
-from fixwire.core.session import SessionRole
+from fixwire.config import ConfigError, build_storage, load_config
+from fixwire.core.factory import FIXMessageFactory
+from fixwire.core.outbox import InMemoryOutbox
+from fixwire.core.sequence import InMemorySequenceStore
+from fixwire.core.session import FIXSession, SessionRole, SessionStatus
+from fixwire.core.tags import MsgType
+from fixwire.persistence import FileOutbox, FileSequenceStore
 
 PLAINTEXT = """
 [session]
@@ -204,3 +209,106 @@ class TestEngineMapping:
         config = load_config(_write(tmp_path, PLAINTEXT), environ={})
 
         assert config.tls_config(server_side=True) is None
+
+
+class TestStorageMapping:
+    """``[storage]`` turns a directory into a durable store, or not at all."""
+
+    def test_directories_build_file_backed_stores(self, tmp_path):
+        """A configured directory means the state survives a restart."""
+        # Arrange
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+outbox_dir = "{tmp_path / 'outbox'}"
+outbox_max_messages = 500
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        # Act
+        storage = build_storage(config)
+
+        # Assert
+        assert isinstance(storage.sequence_store, FileSequenceStore)
+        assert isinstance(storage.outbox, FileOutbox)
+
+    def test_unset_directories_leave_the_in_memory_default(self, tmp_path):
+        """No directory is a deliberate choice, not a missing one."""
+        config = load_config(_write(tmp_path, PLAINTEXT), environ={})
+
+        storage = build_storage(config)
+
+        assert storage.sequence_store is None
+        assert storage.outbox is None
+
+    def test_the_stores_are_shared_by_every_session(self, tmp_path):
+        """One instance per process: they are keyed by session identity."""
+        # Arrange
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+outbox_dir = "{tmp_path / 'outbox'}"
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+        storage = build_storage(config)
+
+        # Act
+        first = config.session_config(SessionRole.ACCEPTOR, storage=storage)
+        second = config.session_config(SessionRole.ACCEPTOR, storage=storage)
+
+        # Assert: both stores, not just the sequence one, are shared
+        assert first.sequence_store is second.sequence_store
+        assert first.sequence_store is storage.sequence_store
+        assert first.outbox is second.outbox
+        assert first.outbox is storage.outbox
+
+    def test_absent_storage_keeps_the_engine_defaults(self, tmp_path):
+        """A session built without storage still works, in memory."""
+        config = load_config(_write(tmp_path, PLAINTEXT), environ={})
+
+        session = config.session_config(SessionRole.ACCEPTOR)
+
+        assert isinstance(session.sequence_store, InMemorySequenceStore)
+        assert isinstance(session.outbox, InMemoryOutbox)
+
+    def test_outbox_max_messages_below_the_floor_is_refused(self, tmp_path):
+        """FileOutbox silently floors at 2; a smaller value must be an error."""
+        text = PLAINTEXT + "\n[storage]\noutbox_max_messages = 1\n"
+
+        with pytest.raises(ConfigError, match="outbox_max_messages"):
+            load_config(_write(tmp_path, text), environ={})
+
+
+class TestStorageRestart:
+    @pytest.mark.asyncio
+    async def test_a_restarted_session_resumes_the_sequence(self, tmp_path):
+        """The whole reason ``[storage]`` exists: no reused numbers."""
+        # Arrange: a configuration that persists sequences to a directory
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        first = FIXSession(
+            config.session_config(
+                SessionRole.INITIATOR, storage=build_storage(config)
+            )
+        )
+        first.status = SessionStatus.LOGGED_ON
+        await first.send(
+            FIXMessageFactory.create_heartbeat("SERVER", "CLIENT", 0)
+        )
+
+        # Act: a fresh process builds its own storage over the same directory
+        restarted = FIXSession(
+            config.session_config(
+                SessionRole.INITIATOR, storage=build_storage(config)
+            )
+        )
+        await restarted.connect()
+
+        # Assert: the Logon continues at 2 instead of reusing 1
+        logon = restarted._send_queue.get_nowait()
+        assert logon.msg_type == MsgType.LOGON
+        assert logon.sequence == 2
