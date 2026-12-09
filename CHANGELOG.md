@@ -33,6 +33,8 @@ All notable changes are recorded here. The format follows
 ### Changed
 
 - Runtime dependencies reduced to `pydantic`, `structlog`, and `websockets`.
+- License changed to Apache-2.0, adding an express patent grant and a patent
+  retaliation clause. See `LICENSE` and `NOTICE`.
 - `TcpServer.stop()` cancels connection handlers before `wait_closed()`,
   fixing a Python 3.12 shutdown deadlock.
 - A transport that dies during an explicit `disconnect()` now ends
