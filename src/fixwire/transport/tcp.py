@@ -14,6 +14,7 @@ opaque bytes: one read here is not one message.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -232,7 +233,6 @@ class TcpTransportAdapter(_StreamTransport):
         Present so the engine has one uniform entry point; there is nothing
         to dial.
         """
-        pass
 
 
 class TcpServer:
@@ -321,10 +321,8 @@ class TcpServer:
         for task in tasks:
             task.cancel()
         for task in tasks:
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
         self._tasks.clear()
         logger.info("transport.tcp.server_stopped")
 

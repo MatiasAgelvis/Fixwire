@@ -9,6 +9,7 @@ session in ERROR and closes the transport.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import random
 from collections.abc import Awaitable
 from typing import TypeVar
@@ -302,10 +303,8 @@ class FIXSessionRunner:
         await self._await_task(self._writer_task, timeout=1.0)
         await self._await_task(self._callback_task, timeout=1.0)
         self._session.set_callback_dispatcher(None)
-        try:
+        with contextlib.suppress(Exception):
             await self._transport.close()
-        except Exception:
-            pass
         self._writer_task = None
         self._reader_task = None
         self._heartbeat_task = None
@@ -339,10 +338,8 @@ class FIXSessionRunner:
         """
         self._stop_event.set()
         await self._await_task(self._writer_task, timeout=1.0)
-        try:
+        with contextlib.suppress(Exception):
             await self._transport.close()
-        except Exception:
-            pass
 
     async def _teardown_on_error(self) -> None:
         """Announce the failure, then drain and close."""
