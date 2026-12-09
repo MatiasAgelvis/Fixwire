@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,7 +31,10 @@ from pydantic import (
     model_validator,
 )
 
+from fixwire.core.outbox import DEFAULT_MAX_MESSAGES, Outbox
+from fixwire.core.sequence import SequenceStore
 from fixwire.core.session import SessionConfig, SessionRole
+from fixwire.persistence import FileOutbox, FileSequenceStore
 from fixwire.server import ServerConfig
 from fixwire.transport.tls import TLSConfig
 
@@ -121,6 +125,18 @@ class HealthSettings(BaseModel):
     port: int = Field(default=8080, ge=1, le=65535)
 
 
+class StorageSettings(BaseModel):
+    """Where durable state lives between runs. Unset means in memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sequence_dir: Path | None = None
+    outbox_dir: Path | None = None
+    # FileOutbox silently floors at 2; a smaller value would be a lie.
+    outbox_max_messages: int = Field(default=DEFAULT_MAX_MESSAGES, ge=2)
+    fsync: bool = False
+
+
 class AppConfig(BaseModel):
     """The whole configuration, as an operator writes it."""
 
@@ -131,6 +147,7 @@ class AppConfig(BaseModel):
     session: SessionSettings
     server: ServerSettings = Field(default_factory=ServerSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
 
     @model_validator(mode="after")
     def _tls_is_configured_when_required(self) -> AppConfig:
@@ -164,10 +181,18 @@ class AppConfig(BaseModel):
             require_client_cert=tls.require_client_cert,
         )
 
-    def session_config(self, role: SessionRole) -> SessionConfig:
-        """Build a fresh session config for one connection."""
+    def session_config(
+        self, role: SessionRole, *, storage: Storage | None = None
+    ) -> SessionConfig:
+        """Build a fresh session config for one connection.
+
+        ``storage`` carries the durable stores built once per process; when
+        omitted the session falls back to the in-memory defaults. The
+        stores are shared across sessions because they are keyed by session
+        identity internally.
+        """
         session = self.session
-        return SessionConfig(
+        config = SessionConfig(
             sender_comp_id=session.sender_comp_id,
             target_comp_id=session.target_comp_id,
             role=role,
@@ -180,6 +205,14 @@ class AppConfig(BaseModel):
             send_queue_size=session.send_queue_size,
             callback_queue_size=session.callback_queue_size,
         )
+        if storage is None:
+            return config
+        changes: dict[str, Any] = {}
+        if storage.sequence_store is not None:
+            changes["sequence_store"] = storage.sequence_store
+        if storage.outbox is not None:
+            changes["outbox"] = storage.outbox
+        return replace(config, **changes)
 
     def server_config(self) -> ServerConfig:
         """Build the engine's server settings."""
@@ -187,6 +220,44 @@ class AppConfig(BaseModel):
             max_sessions=self.server.max_sessions,
             require_tls=self.server.require_tls,
         )
+
+
+@dataclass(frozen=True)
+class Storage:
+    """Durable stores, built once and shared by every session.
+
+    ``None`` means "use the engine default", which is in-memory. Both
+    stores key their records by session identity, so one instance serves
+    every connection in the process without collisions.
+    """
+
+    sequence_store: SequenceStore | None = None
+    outbox: Outbox | None = None
+
+
+def build_storage(config: AppConfig) -> Storage:
+    """Construct the file-backed stores the configuration asks for.
+
+    A store is built only when its directory is set: an unset directory
+    means the session keeps that state in memory, so a restart starts over.
+    """
+    settings = config.storage
+    return Storage(
+        sequence_store=(
+            FileSequenceStore(settings.sequence_dir, fsync=settings.fsync)
+            if settings.sequence_dir is not None
+            else None
+        ),
+        outbox=(
+            FileOutbox(
+                settings.outbox_dir,
+                max_messages=settings.outbox_max_messages,
+                fsync=settings.fsync,
+            )
+            if settings.outbox_dir is not None
+            else None
+        ),
+    )
 
 
 def load_config(
