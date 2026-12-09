@@ -1073,4 +1073,4 @@ docker run --rm -p 9876:9876 \
 
 ## License
 
-MIT License - See LICENSE file for details
+Apache License 2.0 - See LICENSE file for details
