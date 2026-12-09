@@ -437,8 +437,9 @@ STANDARD_HEADER_ORDER: list[int] = [
     43, 97, 52, 122, 212, 213, 347, 369, 370,
 ]
 
-# Common header tags present in every FIX message
-HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]  # MsgType, Sender, Target, SeqNum, SendingTime
+# Common header tags present in every FIX message:
+# MsgType, SenderCompID, TargetCompID, MsgSeqNum, SendingTime.
+HEADER_TAGS: list[int] = [35, 49, 56, 34, 52]
 
 # Required tags for message types (header + message-specific).
 #
