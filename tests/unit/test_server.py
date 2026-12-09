@@ -10,12 +10,15 @@ import asyncio
 import pytest
 
 from fixwire.core.factory import FIXMessageFactory
+from fixwire.core.message import FIXMessage
+from fixwire.core.parser import FIXParser
 from fixwire.core.session import (
     FIXSession,
     SessionConfig,
     SessionRole,
     SessionStatus,
 )
+from fixwire.core.tags import MsgType, Tags
 from fixwire.runner import FIXSessionRunner
 from fixwire.server import FIXServer, ServerConfig
 from fixwire.transport import InMemoryTransport
@@ -42,6 +45,21 @@ def _peer_logon_from(sender: str, seq: int = 1) -> bytes:
 
 def _peer_logout(seq: int = 2) -> bytes:
     return FIXMessageFactory.create_logout("CLIENT", "SERVER", seq=seq).serialize()
+
+
+def _peer_new_order(seq: int = 2) -> bytes:
+    """An application message: what a handler exists to receive."""
+    msg = FIXMessage()
+    msg.msg_type = MsgType.NEW_ORDER_SINGLE
+    msg.sender = "CLIENT"
+    msg.target = "SERVER"
+    msg.sequence = seq
+    msg[Tags.CL_ORD_ID] = "ORD-1"
+    msg[Tags.SYMBOL] = "AAPL"
+    msg[Tags.SIDE] = "1"
+    msg[Tags.ORDER_QTY] = "100"
+    msg[Tags.ORD_TYPE] = "1"
+    return msg.serialize()
 
 
 def _logon_msg(sender: str):
@@ -453,6 +471,103 @@ class TestFIXServerTLSAdmission:
 
         # Assert
         assert server.session_count == 1
+
+        # Cleanup
+        await server.stop()
+        await asyncio.wait_for(task, timeout=2.0)
+
+
+class TestApplicationHook:
+    """Where application messages go when the server is given a handler."""
+
+    async def _serve(self, handler, transport: InMemoryTransport):
+        server = FIXServer(
+            _config_factory,
+            config=ServerConfig(max_sessions=10, require_tls=False),
+            on_message=handler,
+        )
+        transport.feed(_peer_logon())
+        task = asyncio.create_task(server.serve_connection(transport))
+        await _wait_until(lambda: server.session_count == 1)
+        await _wait_until(
+            lambda: server.sessions()[0].session.status
+            == SessionStatus.LOGGED_ON
+        )
+        return server, task
+
+    @pytest.mark.asyncio
+    async def test_application_messages_reach_the_handler(self, transport):
+        # Arrange: the handler records app traffic and ignores session traffic
+        orders: list[FIXMessage] = []
+
+        def handler(session, msg):
+            if msg.msg_type == MsgType.NEW_ORDER_SINGLE:
+                orders.append(msg)
+
+        server, task = await self._serve(handler, transport)
+
+        # Act
+        transport.feed(_peer_new_order())
+        await _wait_until(lambda: len(orders) == 1)
+
+        # Assert
+        assert orders[0][Tags.CL_ORD_ID] == "ORD-1"
+
+        # Cleanup
+        await server.stop()
+        await asyncio.wait_for(task, timeout=2.0)
+
+    @pytest.mark.asyncio
+    async def test_the_handler_can_reply_on_the_same_session(self, transport):
+        """Passing the session is the point: a venue answers where it heard."""
+        # Arrange
+        async def handler(session, msg):
+            if msg.msg_type != MsgType.NEW_ORDER_SINGLE:
+                return
+            report = FIXMessage()
+            report.msg_type = MsgType.EXECUTION_REPORT
+            report[Tags.CL_ORD_ID] = msg[Tags.CL_ORD_ID]
+            report[Tags.EXEC_ID] = "EX-1"
+            report[Tags.EXEC_TYPE] = "0"
+            report[Tags.ORD_STATUS] = "0"
+            await session.send(report)
+
+        server, task = await self._serve(handler, transport)
+
+        # Act
+        transport.feed(_peer_new_order())
+
+        def replied() -> bool:
+            for chunk in transport.sent:
+                for parsed in FIXParser().parse(chunk):
+                    if parsed.msg_type == MsgType.EXECUTION_REPORT:
+                        return True
+            return False
+
+        await _wait_until(replied)
+
+        # Assert
+        assert replied()
+
+        # Cleanup
+        await server.stop()
+        await asyncio.wait_for(task, timeout=2.0)
+
+    @pytest.mark.asyncio
+    async def test_a_failing_handler_does_not_end_the_session(self, transport):
+        """One bad callback must not cost the connection."""
+        # Arrange
+        def handler(session, msg):
+            raise RuntimeError("boom")
+
+        server, task = await self._serve(handler, transport)
+
+        # Act
+        transport.feed(_peer_new_order())
+        await asyncio.sleep(0.05)
+
+        # Assert
+        assert server.sessions()[0].session.status == SessionStatus.LOGGED_ON
 
         # Cleanup
         await server.stop()
