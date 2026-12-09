@@ -278,6 +278,84 @@ outbox_dir = "{tmp_path / 'outbox'}"
         with pytest.raises(ConfigError, match="outbox_max_messages"):
             load_config(_write(tmp_path, text), environ={})
 
+    def test_each_directory_is_independent(self, tmp_path):
+        """Persisting sequences must not force the outbox to disk too."""
+        # Arrange
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        # Act
+        storage = build_storage(config)
+        session = config.session_config(SessionRole.ACCEPTOR, storage=storage)
+
+        # Assert: the sequence store is durable, the outbox is the default
+        assert isinstance(storage.sequence_store, FileSequenceStore)
+        assert storage.outbox is None
+        assert session.sequence_store is storage.sequence_store
+        assert isinstance(session.outbox, InMemoryOutbox)
+
+    def test_fsync_reaches_both_stores(self, tmp_path):
+        """The durability decision is one setting, not per-store footwork."""
+        # Arrange
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+outbox_dir = "{tmp_path / 'outbox'}"
+fsync = true
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        # Act
+        storage = build_storage(config)
+
+        # Assert: reading the private flag is the point -- this is about
+        # wiring, not store behaviour.
+        assert storage.sequence_store._fsync is True
+        assert storage.outbox._fsync is True
+
+    def test_fsync_is_off_unless_asked_for(self, tmp_path):
+        """The cheap default must reach the stores too."""
+        text = PLAINTEXT + f"""
+[storage]
+sequence_dir = "{tmp_path / 'seq'}"
+outbox_dir = "{tmp_path / 'outbox'}"
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        storage = build_storage(config)
+
+        assert storage.sequence_store._fsync is False
+        assert storage.outbox._fsync is False
+
+    def test_outbox_max_messages_reaches_the_store(self, tmp_path):
+        """The cap is the store's, so the configured value must land there."""
+        text = PLAINTEXT + f"""
+[storage]
+outbox_dir = "{tmp_path / 'outbox'}"
+outbox_max_messages = 500
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        storage = build_storage(config)
+
+        assert storage.outbox._max == 500
+
+    def test_storage_directories_can_come_from_the_environment(self, tmp_path):
+        """Every key should be reachable without editing the file."""
+        config = load_config(
+            _write(tmp_path, PLAINTEXT),
+            environ={
+                "FIXWIRE_STORAGE__SEQUENCE_DIR": str(tmp_path / "seq")
+            },
+        )
+
+        storage = build_storage(config)
+
+        assert isinstance(storage.sequence_store, FileSequenceStore)
+
 
 class TestStorageRestart:
     @pytest.mark.asyncio
@@ -312,3 +390,31 @@ sequence_dir = "{tmp_path / 'seq'}"
         logon = restarted._send_queue.get_nowait()
         assert logon.msg_type == MsgType.LOGON
         assert logon.sequence == 2
+
+    @pytest.mark.asyncio
+    async def test_a_restarted_process_keeps_the_outbox(self, tmp_path):
+        """A resend after a restart must still find the original bytes."""
+        # Arrange: a configuration that persists the outbox to a directory
+        text = PLAINTEXT + f"""
+[storage]
+outbox_dir = "{tmp_path / 'outbox'}"
+"""
+        config = load_config(_write(tmp_path, text), environ={})
+
+        first = FIXSession(
+            config.session_config(
+                SessionRole.INITIATOR, storage=build_storage(config)
+            )
+        )
+        first.status = SessionStatus.LOGGED_ON
+        await first.send(
+            FIXMessageFactory.create_heartbeat("SERVER", "CLIENT", 0)
+        )
+
+        # Act: a fresh process reads the journal back from disk
+        restarted = build_storage(config)
+
+        # Assert: sequence 1 is still stored, ready to be replayed
+        records = await restarted.outbox.get_records(("SERVER", "CLIENT"), 1)
+        assert [seq for seq, _ in records] == [1]
+        assert b"35=0" in records[0][1]

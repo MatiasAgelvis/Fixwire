@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fixwire.cli import _start_health, _start_listener, main
 from fixwire.config import load_config
+from fixwire.core.outbox import DEFAULT_MAX_MESSAGES
 from fixwire.core.session import SessionRole
 from fixwire.health import HealthReport, HealthServer
 from fixwire.server import FIXServer
@@ -130,6 +131,20 @@ fsync = true
             "outbox_dir": str(tmp_path / "outbox"),
             "outbox_max_messages": 500,
             "fsync": True,
+        }
+
+    def test_reports_in_memory_state_when_storage_is_unset(
+        self, tmp_path, capsys
+    ):
+        """`null` directories tell the operator a restart starts over."""
+        assert main(["check", "--config", str(_config(tmp_path))]) == 0
+        output = json.loads(capsys.readouterr().out)
+
+        assert output["storage"] == {
+            "sequence_dir": None,
+            "outbox_dir": None,
+            "outbox_max_messages": DEFAULT_MAX_MESSAGES,
+            "fsync": False,
         }
 
     def test_a_missing_file_is_an_error_with_a_readable_message(
