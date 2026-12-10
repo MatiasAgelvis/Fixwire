@@ -47,6 +47,28 @@ jobs:
       - run: uv sync --extra dev
       - run: uv run pytest tests -q
 
+  coverage:
+    name: Coverage gate (core, transport)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --extra dev
+      - name: Measure
+        run: uv run pytest tests -q --cov=fixwire --cov-report=
+      - name: Gate src/fixwire/core
+        run: >-
+          uv run python -m coverage report
+          --fail-under=95 --include='src/fixwire/core/*'
+      - name: Gate src/fixwire/transport
+        run: >-
+          uv run python -m coverage report
+          --fail-under=95 --include='src/fixwire/transport/*'
+
   build:
     name: Build wheel and sdist
     runs-on: ubuntu-latest
