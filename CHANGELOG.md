@@ -27,8 +27,8 @@ All notable changes are recorded here. The format follows
   records share one destination.
 - Distroless container image with a built-in healthcheck.
 - Examples: acceptor, initiator, toy market-data venue, and a driver.
-- CI on Python 3.11 and 3.12: lint, types, tests, wheel install smoke test,
-  and container build.
+- CI on Python 3.11, 3.12, and 3.13: lint, types, tests, wheel install smoke
+  test, and container build.
 
 ### Changed
 
@@ -37,6 +37,8 @@ All notable changes are recorded here. The format follows
   retaliation clause. See `LICENSE` and `NOTICE`.
 - `TcpServer.stop()` cancels connection handlers before `wait_closed()`,
   fixing a Python 3.12 shutdown deadlock.
+- The container runtime moved to distroless Debian 13 (Python 3.13), which
+  clears the HIGH/CRITICAL base-image findings that Debian 12 carried.
 - A transport that dies during an explicit `disconnect()` now ends
   `DISCONNECTED` instead of `ERROR`.
 

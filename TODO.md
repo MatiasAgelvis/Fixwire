@@ -47,15 +47,16 @@ is application work (`docs/design/boundaries.md`).
 `structlog`, `websockets`. Removed uvicorn, fastapi, pydantic-settings,
 sqlalchemy, asyncpg, alembic, redis, python-dotenv, tenacity, and the unused
 `aiosqlite` dev dependency. The wheel installs into a fresh venv and
-`fixwire --help` works; the suite passes in isolated 3.11 and 3.12 envs.
+`fixwire --help` works; the suite passes in isolated 3.11, 3.12, and 3.13
+envs.
 
 ## CI
 
 ### [x] Python 3.12 compatibility
 
-**Shipped:** `ruff`, `mypy`, and the test suite run on 3.11 and 3.12, and
-both versions are blocking in CI. Two 3.12 scheduling changes needed code
-fixes, not test changes:
+**Shipped:** `ruff`, `mypy`, and the test suite run on 3.11, 3.12, and 3.13,
+and all three versions are blocking in CI. Two 3.12 scheduling changes needed
+code fixes, not test changes:
 
 - `TcpServer.stop()` deadlocked because 3.12's `asyncio.Server.wait_closed()`
   waits for active connection handlers; it now cancels them first.

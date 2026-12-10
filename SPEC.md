@@ -987,7 +987,7 @@ def log_order_event(
 - [x] Unit and integration tests
 - [x] FIX 4.4 conformance matrix
 - [x] Mutation-checked guards
-- [x] CI on Python 3.11 and 3.12
+- [x] CI on Python 3.11, 3.12, and 3.13
 - [ ] Load tests (placeholder directory only)
 
 ### ✅ Deployment

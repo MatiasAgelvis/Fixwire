@@ -124,12 +124,16 @@ def tls_certs(tmp_path_factory) -> TestCerts:
         directory, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
         "-keyout", "ca.key", "-out", "ca.pem", "-days", "1",
         "-subj", "/CN=fixwire-test-ca",
+        "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
     )
     _openssl(
         directory, "req", "-newkey", "rsa:2048", "-nodes",
         "-keyout", "server.key", "-out", "server.csr",
         "-subj", "/CN=localhost",
         "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
+        "-addext", "extendedKeyUsage=serverAuth",
     )
     _openssl(
         directory, "x509", "-req", "-in", "server.csr", "-CA", "ca.pem",
@@ -140,11 +144,13 @@ def tls_certs(tmp_path_factory) -> TestCerts:
         directory, "req", "-newkey", "rsa:2048", "-nodes",
         "-keyout", "client.key", "-out", "client.csr",
         "-subj", "/CN=fixwire-client",
+        "-addext", "keyUsage=critical,digitalSignature",
+        "-addext", "extendedKeyUsage=clientAuth",
     )
     _openssl(
         directory, "x509", "-req", "-in", "client.csr", "-CA", "ca.pem",
         "-CAkey", "ca.key", "-CAcreateserial", "-out", "client.pem",
-        "-days", "1",
+        "-days", "1", "-copy_extensions", "copy",
     )
     return TestCerts(
         ca=directory / "ca.pem",

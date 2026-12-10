@@ -17,7 +17,7 @@ There are three ways to install it:
 
 | Requirement | Notes |
 |---|---|
-| Python | 3.11 or 3.12. The suite and CI cover both. |
+| Python | 3.11, 3.12, or 3.13. The suite and CI cover all three. |
 | A FIX 4.4 counterparty | An initiator to log on, or an acceptor to log on to. |
 | Certificates | Only for TLS deployments. Plaintext is refused by default; see [TLS](#tls). |
 | Docker | Only for the container path. |
@@ -232,12 +232,16 @@ how to probe from outside the container:
 
 ## Verifying a release
 
-When the first signed release is published, it will include a
-`SHA256SUMS` file, an SBOM, and Sigstore signatures; this section will then
-carry the `cosign` commands for the image and the wheel. There is no signed
-release yet. Until then, a wheel built locally can be checked with
-`uv build` and installed from `dist/`, and its checksum compared with the
-one you record.
+A release will publish a wheel, an sdist, `SHA256SUMS`, two CycloneDX
+SBOMs (`fixwire.cdx.json` for the distribution and `fixwire-image.cdx.json`
+for the image), and Sigstore signatures. The image SBOM will also be
+attached to the published digest, not just the GitHub release.
+
+There is no signed release yet. This section will carry the
+`cosign verify` / `cosign verify-blob` / `cosign verify-attestation`
+commands with the first release, and `sha256sum -c SHA256SUMS` will already
+work then. Until then, a wheel built locally can be installed from `dist/`
+and its checksum recorded by hand.
 
 ## Uninstall
 

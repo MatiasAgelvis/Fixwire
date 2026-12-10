@@ -163,6 +163,31 @@ The image is distroless and runs as non-root. See
 Mount the configuration at `/etc/fixwire/fixwire.toml`; without it the
 process exits with a configuration error.
 
+## Software bill of materials
+
+CI produces two CycloneDX SBOMs and keeps them as workflow artifacts:
+
+| Artifact | Covers |
+|---|---|
+| `fixwire-sbom` | The wheel installed into a clean environment: its exact runtime dependency set |
+| `fixwire-image-sbom` | The container image, all layers |
+
+A release will publish both alongside the wheel and attach the image SBOM to
+the pushed image digest. Until that pipeline exists, they are workflow
+artifacts. A wheel archive is opaque to Syft, so scan the environment it
+installs into, not `dist/`:
+
+```sh
+uv venv /tmp/fixwire-sbom
+uv pip install --python /tmp/fixwire-sbom/bin/python dist/*.whl
+syft scan /tmp/fixwire-sbom -o cyclonedx-json=fixwire.cdx.json
+syft scan docker:fixwire -o cyclonedx-json=fixwire-image.cdx.json
+```
+
+The SBOM is the inventory an auditor asks for: package name, version, and
+the dependency that pulled it in. Pair it with the Trivy report for the same
+image when reviewing a release.
+
 ## Troubleshooting
 
 Common startup, TLS, logon, sequence, backpressure, and shutdown failures —
