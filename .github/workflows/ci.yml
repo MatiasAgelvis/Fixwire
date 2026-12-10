@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types, and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --extra dev
+      - name: Ruff
+        run: uv run ruff check src tests examples
+      - name: Mypy
+        run: uv run mypy src
+      - name: Audit dependencies
+        run: uv audit
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - run: uv sync --extra dev
+      - run: uv run pytest tests -q
+
+  coverage:
+    name: Coverage gate (core, transport)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --extra dev
+      - name: Measure
+        run: uv run pytest tests -q --cov=fixwire --cov-report=
+      - name: Gate src/fixwire/core
+        run: >-
+          uv run python -m coverage report
+          --fail-under=95 --include='src/fixwire/core/*'
+      - name: Gate src/fixwire/transport
+        run: >-
+          uv run python -m coverage report
+          --fail-under=95 --include='src/fixwire/transport/*'
+
+  build:
+    name: Build wheel and sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv build
+      - name: Install the wheel and run the CLI
+        run: |
+          uv venv /tmp/wheel-smoke
+          uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
+          /tmp/wheel-smoke/bin/fixwire --help
+          /tmp/wheel-smoke/bin/fixwire --version
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the distribution SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan /tmp/wheel-smoke
+          -o cyclonedx-json=fixwire.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire.cdx.json
+      - name: Validate the distribution SBOM
+        run: python3 -c "import json; json.load(open('fixwire.cdx.json'))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixwire-sbom
+          path: fixwire.cdx.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixwire-dist
+          path: dist/*
+          if-no-files-found: error
+
+  docker:
+    name: Build, scan, and size-check the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: fixwire:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke-test the image
+        run: docker run --rm fixwire:ci --help
+      - name: Validate the example config in the image
+        run: >-
+          docker run --rm
+          -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro"
+          fixwire:ci check --config /etc/fixwire/fixwire.toml
+      - name: Scan for HIGH and CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: fixwire:ci
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the image SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan docker:fixwire:ci
+          -o cyclonedx-json=fixwire-image.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire-image.cdx.json
+      - name: Validate the image SBOM
+        run: python3 -c "import json; json.load(open('fixwire-image.cdx.json'))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixwire-image-sbom
+          path: fixwire-image.cdx.json
+          if-no-files-found: error
+      - name: Enforce the compressed image size budget
+        run: |
+          size="$(docker save fixwire:ci | gzip -c | wc -c)"
+          echo "compressed image size: ${size} bytes"
+          test "${size}" -lt 209715200
+
+  docker-multiarch:
+    name: Validate linux/amd64 + linux/arm64 build
+    # Building both architectures under QEMU is slower; PRs get the amd64
+    # build above. This runs once per merge to catch a broken platform.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both architectures without pushing
+        run: >-
+          docker buildx build
+          --platform linux/amd64,linux/arm64
+          --output type=cacheonly
+          .

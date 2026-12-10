@@ -1,0 +1,86 @@
+[project]
+name = "fixwire"
+version = "1.0.0"
+description = "FIX 4.4 Protocol Engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Matias Agelvis" }]
+keywords = ["fix", "fix44", "finance", "trading", "asyncio"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial",
+    "Typing :: Typed",
+]
+
+# Runtime dependencies are what ``src/fixwire`` imports. Keep this list
+# honest: every extra entry inflates the wheel, the SBOM, and the CVE surface.
+dependencies = [
+    "pydantic>=2.5.0",
+    "structlog>=23.2.0",
+    "websockets>=13.0",
+]
+
+[project.scripts]
+fixwire = "fixwire.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/MatiasAgelvis/Fixwire"
+Repository = "https://github.com/MatiasAgelvis/Fixwire"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "pytest-xdist>=3.5.0",
+    "ruff>=0.1.0",
+    "mypy>=1.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fixwire"]
+
+[tool.hatch.build.targets.sdist]
+# The QuickFIX/J harness is a manual test tool, not part of the package.
+exclude = ["interop", "scripts"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+# Where first-party packages live. ``examples`` is on the list so its local
+# ``common`` module is classified as ours rather than as a third party.
+src = ["src", "examples"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "N", "UP", "B",
+    # Opt-in rules this project has adopted and keeps clean.
+    "RUF005",  # collection literal concatenation
+    "RUF022",  # unsorted __all__
+    "RUF059",  # unused unpacked variable
+    "SIM105",  # contextlib.suppress over try/except/pass
+    "PIE790",  # unnecessary pass
+    "PTH105",  # os.replace -> Path.replace
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

@@ -2,25 +2,35 @@
 
 > A robust, async Python FIX protocol engine for testing and production use
 
+## Document status
+
+This specification began as the plan for a full trading application. What
+ships today is the **FIX engine** — the session, transport, protocol, and
+configuration layers in `src/fixwire`. Sections below that describe a client,
+a matching venue, a REST API, PostgreSQL, or Redis are **application-level**:
+design references for software built on the engine, not code in this
+repository. `docs/design/boundaries.md` states the rule.
+
+For what actually ships, read `README.md`, `MILESTONES.md`,
+`docs/CONFIGURATION.md`, and `docs/OPERATIONS.md`.
+
 ## Quick Summary
 
 | Aspect | Decision |
 |--------|----------|
 | **FIX Version** | 4.4 (industry standard, production-ready) |
-| **Transport** | WebSocket (easy debugging, Docker-friendly) |
+| **Transport** | FIX over TCP/TLS for counterparties; WebSocket for internal and browser-facing tooling. Both ship in V1.0 |
 | **Language** | Python 3.11+ with async/await |
 | **Package Manager** | **uv** (fast, modern) |
 | **Tool Manager** | **mise** (Python, Node, etc.) |
-| **Framework** | FastAPI (REST API) + WebSockets |
-| **Database** | PostgreSQL (async via asyncpg) |
-| **Cache** | Redis (session state, pub/sub) |
-| **Validation** | Pydantic v2 |
-| **ORM** | SQLAlchemy 2.0 (async) |
-| **Logging** | structlog (JSON structured) |
-| **Metrics** | Prometheus |
-| **Testing** | pytest + 90%+ coverage target |
-| **Deployment** | Docker Compose |
-| **Architecture** | Clean Architecture / Hexagonal |
+| **Framework** | None in the engine (asyncio + `websockets`); applications may add their own |
+| **Configuration** | TOML + `FIXWIRE_*` environment, validated with Pydantic v2 |
+| **Persistence** | Pluggable `SequenceStore` / `Outbox`; in-memory by default, file-backed implementations ship |
+| **Logging** | structlog (console, or JSON when a collector reads it) |
+| **Metrics** | Prometheus exporter — planned, beyond V1.0 |
+| **Testing** | pytest, the FIX 4.4 conformance matrix, mutation-checked guards |
+| **Deployment** | Docker (M7) |
+| **Architecture** | Hexagonal: protocol core, transports, configuration; applications on top |
 
 ---
 
@@ -30,8 +40,11 @@ FIXwire is a modern, async Python implementation of the FIX (Financial Informati
 
 - **Test/Mock System**: Simulate FIX providers and clients for development and testing
 - **Production Ready**: Robust enough for production use as a FIX gateway
-- **Distributed**: Multi-component architecture with Docker orchestration
-- **Observable**: Full message logging and audit trail
+- **Observable**: Structured logging with an audited event taxonomy
+
+FIXwire is the session and gateway layer. Order management, market data,
+matching, and any HTTP surface belong to applications built on it; see
+`docs/design/boundaries.md` for the rule that decides which is which.
 
 ## Architecture
 
@@ -44,10 +57,10 @@ FIXwire is a modern, async Python implementation of the FIX (Financial Informati
 - Business rules don't depend on UI, database, or external services
 
 **Domain-Driven Design (DDD):**
-- Clear bounded contexts (FIX Protocol, Order Management, Market Data)
-- Rich domain models with business logic
-- Domain events for loose coupling
-- Value objects for immutable concepts
+- Bounded contexts: protocol core, transports, configuration — each with its
+  own types and no reverse dependencies
+- Order management and market data are application concerns, outside the
+  engine (`docs/design/boundaries.md`)
 
 **Resilience Patterns:**
 - Circuit breakers for external dependencies
@@ -59,200 +72,112 @@ FIXwire is a modern, async Python implementation of the FIX (Financial Informati
 ### High-Level Design
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Clean Architecture Layers                      │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                    Presentation Layer                        ││
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        ││
-│  │  │ REST API    │  │ WebSocket   │  │ CLI         │        ││
-│  │  │ (FastAPI)   │  │ Server      │  │             │        ││
-│  │  └─────────────┘  └─────────────┘  └─────────────┘        ││
-│  └─────────────────────────────────────────────────────────────┘│
-│                          ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                    Application Layer                        ││
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        ││
-│  │  │ Order       │  │ Market Data │  │ Trade       │        ││
-│  │  │ Service     │  │ Service     │  │ Service     │        ││
-│  │  └─────────────┘  └─────────────┘  └─────────────┘        ││
-│  └─────────────────────────────────────────────────────────────┘│
-│                          ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                      Domain Layer                           ││
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        ││
-│  │  │ Order       │  │ Market Data │  │ Trade       │        ││
-│  │  │ Aggregate   │  │ Aggregate   │  │ Aggregate   │        ││
-│  │  └─────────────┘  └─────────────┘  └─────────────┘        ││
-│  │  ┌─────────────────────────────────────────────────────┐   ││
-│  │  │              Domain Events                          │   ││
-│  │  │  OrderSubmitted, OrderFilled, TradeCaptured         │   ││
-│  │  └─────────────────────────────────────────────────────┘   ││
-│  └─────────────────────────────────────────────────────────────┘│
-│                          ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                   Infrastructure Layer                      ││
-│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        ││
-│  │  │ PostgreSQL  │  │ Redis       │  │ FIX Engine  │        ││
-│  │  │ Repository  │  │ Cache       │  │ Adapter     │        ││
-│  │  └─────────────┘  └─────────────┘  └─────────────┘        ││
-│  └─────────────────────────────────────────────────────────────┘│
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                          Application                         │
+│   handlers, venues, order books, REST, dashboards (not here) │
+└───────────────────────────────┬──────────────────────────────┘
+                                │ on_message(session, msg)
+┌───────────────────────────────▼──────────────────────────────┐
+│                        FIXServer                             │
+│  admission · duplicate logon · registry · on_message hook    │
+└───────────────────────────────┬──────────────────────────────┘
+                                │ one per connection
+┌───────────────────────────────▼──────────────────────────────┐
+│                    FIXSessionRunner                          │
+│  reader / writer / heartbeat / callback tasks · reconnect    │
+└───────────────┬───────────────────────────────┬──────────────┘
+                │                               │
+┌───────────────▼──────────────┐  ┌─────────────▼──────────────┐
+│         FIXSession           │  │        Transport           │
+│  pure protocol state machine │  │ TCP · WebSocket · memory   │
+│  logon, sequence, heartbeat, │  │ connect/send/receive/close │
+│  resend, reject, logout      │  │ security posture           │
+└───────────────┬──────────────┘  └────────────────────────────┘
+                │
+┌───────────────▼──────────────────────────────────────────────┐
+│              SequenceStore · Outbox (pluggable)              │
+│        in-memory by default; file-backed when configured     │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ### System Architecture
 
+The engine is a single process. There is no message bus, database, or cache.
+
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                       Docker/Kubernetes                          │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌─────────────────┐         ┌─────────────────┐               │
-│  │   FIX Client    │◄───────►│   FIX Market    │               │
-│  │   Service       │  WSS    │   Service       │               │
-│  └────────┬────────┘         └────────┬────────┘               │
-│           │                           │                          │
-│  ┌────────▼────────┐         ┌────────▼────────┐               │
-│  │  Client Engine  │         │  Market Engine  │               │
-│  │  (FIXT 1.1 +    │         │  (FIXT 1.1 +    │               │
-│  │   FIX 5.0)      │         │   FIX 5.0)      │               │
-│  └────────┬────────┘         └────────┬────────┘               │
-│           │                           │                          │
-│           ▼                           ▼                          │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                    Message Bus (Redis Pub/Sub)              ││
-│  └─────────────────────────────────────────────────────────────┘│
-│           │                           │                          │
-│           ▼                           ▼                          │
-│  ┌─────────────────┐         ┌─────────────────┐               │
-│  │   PostgreSQL    │         │     Redis       │               │
-│  │   (Persistence) │         │   (Cache/State) │               │
-│  └─────────────────┘         └─────────────────┘               │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+Counterparty ◄──── TCP/TLS ────► FIXwire acceptor ──► FIXServer
+Counterparty ◄─── WebSocket ───►                    └─► sessions
+Operator     ◄── health probe ─►
 ```
 
 ### Component Responsibilities
 
 #### 1. FIX Core Engine (`fixwire/core/`)
 
-**Purpose**: Protocol parsing, message construction, session management
+**Purpose**: protocol parsing, message construction, and the session state
+machine. No I/O, no tasks, no waits.
 
 **Key Classes**:
-- `FIXMessage`: Message container with tag-value pairs
-- `FIXParser`: Deserialize FIX byte stream into FIXMessage objects
-- `FIXSerializer`: Serialize FIXMessage objects to byte stream
-- `FIXSession`: Session state machine (logon, heartbeat, logout)
-- `FIXSequenceManager`: Sequence number tracking and recovery
+- `FIXMessage`: tag-value container with serialization and repeating groups
+- `FIXParser`: deserialize a FIX byte stream into `FIXMessage` objects
+- `FIXSession`: pure state machine — logon, sequence, heartbeat decisions,
+  resend, reject, logout
+- `FIXGroup` / `GROUP_DEFS`: repeating-group instances and their definitions
+- `SequenceStore` / `Outbox`: persistence interfaces the session writes through
+- `FIXMessageFactory`: session-level message constructors
 
-**Message Flow**:
+**Message flow**:
 ```
-Outbound: Application → FIXMessage → Serializer → Transport
-Inbound: Transport → Parser → FIXMessage → Application
+Outbound: application → FIXSession.send → FIXMessage.serialize → Transport
+Inbound:  Transport → FIXParser → FIXSession.receive → callbacks
 ```
 
 #### 2. Transport Layer (`fixwire/transport/`)
 
-**Purpose**: WebSocket connection management, heartbeats, reconnection
+**Purpose**: move opaque FIX bytes over the wire. Framing, heartbeats, and
+reconnection live in `FIXSession` / `FIXSessionRunner`, not here.
 
 **Key Classes**:
-- `WebSocketServer`: Accepts client connections
-- `WebSocketClient`: Connects to market servers
-- `ConnectionManager`: Track active connections, health checks
-- `HeartbeatMonitor`: Detect stale connections
+- `Transport`: the protocol every implementation honours (`connect`, `send`,
+  `receive`, `close`, `is_connected`, `security`)
+- `TcpTransport` / `TcpServer`: counterparty-facing FIX over TCP, with
+  optional TLS via `TLSConfig`
+- `WebSocketTransport` / `WebSocketTransportAdapter` / `WebSocketServer`: FIX
+  over WebSocket, plain or TLS
+- `InMemoryTransport`: in-process transport for tests
+- `TransportSecurity`: how the bytes are protected, trusted by admission policy
 
 **Protocol**:
-- Binary WebSocket frames for FIX messages
-- JSON control messages for session management
-- Automatic reconnection with exponential backoff
+- Transports move opaque bytes; the session's `FIXParser` frames on SOH and
+  `BodyLength` and buffers partial reads
+- Reconnection with jittered backoff is a runner concern, not a transport one
 
-#### 3. Client Component (`fixwire/client/`)
+#### 3. Application layer (not in this repository)
 
-**Purpose**: Order submission, execution tracking, market data
+Order management, execution tracking, and market data handling are
+**applications built on the engine**. The `FIXServer.on_message` hook receives
+`(session, message)` so an application can route and reply; `examples/` has a
+minimal venue and driver. The engine deliberately ships no `FIXClient`,
+`OrderManager`, or `MarketDataHandler`.
 
-**Key Classes**:
-- `FIXClient`: High-level client API
-- `OrderManager`: Submit, modify, cancel orders
-- `ExecutionHandler`: Process execution reports
-- `MarketDataHandler`: Subscribe to market data feeds
+#### 4. Matching venue (not in this repository)
 
-**Supported Message Types** (FIX 4.2):
-- `D` - New Order Single
-- `F` - Order Cancel Request
-- `G` - Order Cancel/Replace Request
-- `8` - Execution Report (inbound)
-- `W` - Market Data Snapshot (inbound)
+Matching engines, order books, and execution generation are application
+concerns. `examples/toy_venue.py` is a quote-only demo, not a matching engine.
 
-#### 4. Market Component (`fixwire/market/`)
+#### 5. Persistence (`fixwire/persistence/`)
 
-**Purpose**: Order matching, execution generation, market data
+**Purpose**: durable FIX session state, not application records.
 
 **Key Classes**:
-- `FIXMarket`: Market server orchestrator
-- `MatchingEngine`: Price-time priority order matching
-- `ExecutionEngine`: Generate execution reports
-- `MarketDataEngine`: Aggregate and distribute market data
+- `FileSequenceStore`: per-session sequence numbers as atomic JSON files
+- `FileOutbox`: per-session append-only journal of sent messages for resend
+- `SequenceStore` / `Outbox` protocols in `core/` define the seam; the default
+  implementations are in memory, and `[storage]` selects the file-backed ones
 
-**Matching Logic**:
-- Price-time priority (FIFO at same price)
-- Support for Limit orders initially
-- IOC/FOK/GTC time-in-force support
-
-#### 5. Persistence Layer (`fixwire/persistence/`)
-
-**Purpose**: Durable storage for orders, executions, audit
-
-**Key Classes**:
-- `OrderRepository`: CRUD for orders
-- `ExecutionRepository`: Store execution reports
-- `MessageLogRepository`: FIX message audit trail
-- `SessionRepository`: Session state persistence
-
-**Database Schema**:
-
-```sql
--- Orders table
-CREATE TABLE orders (
-    id UUID PRIMARY KEY,
-    cl_ord_id VARCHAR(50) UNIQUE NOT NULL,
-    symbol VARCHAR(20) NOT NULL,
-    side CHAR(1) NOT NULL,  -- '1'=Buy, '2'=Sell
-    order_qty DECIMAL(18,8) NOT NULL,
-    price DECIMAL(18,8),
-    ord_type CHAR(1) NOT NULL,  -- '2'=Limit, '1'=Market
-    time_in_force CHAR(1) DEFAULT '0',  -- '0'=Day
-    status VARCHAR(20) NOT NULL,
-    created_at TIMESTAMP NOT NULL,
-    updated_at TIMESTAMP NOT NULL
-);
-
--- Executions table
-CREATE TABLE executions (
-    id UUID PRIMARY KEY,
-    order_id UUID REFERENCES orders(id),
-    exec_id VARCHAR(50) UNIQUE NOT NULL,
-    exec_type CHAR(1) NOT NULL,  -- '0'=New, '1'=Partial, '2'=Fill, '4'=Cancelled
-    ord_status CHAR(1) NOT NULL,
-    last_qty DECIMAL(18,8),
-    last_px DECIMAL(18,8),
-    cum_qty DECIMAL(18,8),
-    avg_px DECIMAL(18,8),
-    created_at TIMESTAMP NOT NULL
-);
-
--- Message log (audit trail)
-CREATE TABLE message_log (
-    id BIGSERIAL PRIMARY KEY,
-    session_id VARCHAR(100) NOT NULL,
-    direction CHAR(1) NOT NULL,  -- 'I'=Inbound, 'O'=Outbound
-    msg_type VARCHAR(10) NOT NULL,
-    sequence_num INTEGER NOT NULL,
-    raw_message TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL
-);
-```
+There is no SQL schema. Orders, executions, and an audit trail are
+application-level; the engine's audit trail is its structured log
+(`docs/AUDIT_LOGGING.md`).
 
 ## FIX Protocol Version
 
@@ -360,14 +285,19 @@ mise install
 # This reads .mise.toml in the project root
 ```
 
-**.mise.toml** (project root):
+**`.mise.toml`** (project root):
 ```toml
 [tools]
 python = "3.11"
-node = "20"  # If needed for frontend/dashboard
 
 [env]
-.".env" = true  # Load .env file
+_.path = [".venv/bin"]
+VIRTUAL_ENV = ".venv"
+
+[tasks]
+test = "uv run pytest tests/ -v"
+lint = "uv run ruff check src/ tests/ examples/"
+typecheck = "uv run mypy src/"
 ```
 
 **uv** for Python package management:
@@ -375,20 +305,16 @@ node = "20"  # If needed for frontend/dashboard
 # Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Create virtual environment
+# Create virtual environment and install the project
 uv venv
-
-# Install dependencies
 uv pip install -e ".[dev]"
 
-# Or sync from lockfile
+# Or resolve and sync the environment
 uv sync
 
-# Add new dependency
-uv add fastapi
-
-# Add dev dependency
-uv add --dev pytest
+# Add dependencies
+uv add <package>
+uv add --dev <package>
 ```
 
 ### Project Structure
@@ -396,164 +322,69 @@ uv add --dev pytest
 ```
 fixwire/
 ├── pyproject.toml
-├── uv.lock
-├── .mise.toml
-├── .env.example
 ├── Dockerfile
-├── docker-compose.yml
-├── src/
-│   └── fixwire/
-│       ├── __init__.py
-│       │
-│       ├── core/                        # FIX Core Engine
-│       │   ├── __init__.py
-│       │   ├── message.py              # FIXMessage class
-│       │   ├── parser.py               # FIX parser
-│       │   ├── serializer.py           # FIX serializer
-│       │   ├── tags.py                 # FIX 4.4 tag definitions
-│       │   ├── session.py              # Session management
-│       │   ├── sequence.py             # Sequence numbers
-│       │   └── heartbeat.py            # Heartbeat logic
-│       │
-│       ├── transport/                   # Transport Layer
-│       │   ├── __init__.py
-│       │   ├── websocket.py            # WebSocket server/client
-│       │   └── connection.py           # Connection management
-│       │
-│       ├── client/                      # Client Component
-│       │   ├── __init__.py
-│       │   ├── order_manager.py        # Order submission
-│       │   └── execution_handler.py    # Execution reports
-│       │
-│       ├── market/                      # Market Component
-│       │   ├── __init__.py
-│       │   ├── matching.py             # Matching engine
-│       │   └── execution.py            # Execution engine
-│       │
-│       ├── persistence/                 # Persistence Layer
-│       │   ├── __init__.py
-│       │   ├── models.py               # SQLAlchemy models
-│       │   ├── repositories.py         # Repository implementations
-│       │   ├── database.py             # DB connection
-│       │   └── migrations/             # Alembic migrations
-│       │
-│       ├── api/                         # REST API
-│       │   ├── __init__.py
-│       │   ├── app.py                  # FastAPI app
-│       │   ├── routes/
-│       │   │   ├── __init__.py
-│       │   │   ├── orders.py
-│       │   │   └── health.py
-│       │   └── dependencies.py
-│       │
-│       └── config.py                    # Settings
-│
+├── .mise.toml
+├── src/fixwire/
+│   ├── __init__.py · __main__.py
+│   ├── cli.py            # check · serve · healthcheck
+│   ├── config.py         # TOML + environment, validated
+│   ├── health.py         # /health/live and /health/ready
+│   ├── logging.py        # structlog + stdlib unification
+│   ├── runner.py         # one session over one transport
+│   ├── server.py         # FIXServer: admission, registry, hook
+│   ├── shutdown.py       # graceful stop
+│   ├── core/
+│   │   ├── constants.py · factory.py · groups.py · message.py
+│   │   ├── outbox.py · parser.py · redaction.py · sequence.py
+│   │   ├── session.py · tags.py · time.py
+│   ├── persistence/
+│   │   ├── _paths.py · file_outbox.py · file_sequence.py
+│   └── transport/
+│       ├── memory.py · security.py · tcp.py · tls.py · websocket.py
 ├── tests/
-│   ├── conftest.py
-│   ├── unit/                           # Unit tests
-│   │   ├── core/                       # Test FIX core
-│   │   ├── client/                     # Test client
-│   │   ├── market/                     # Test market
-│   │   └── persistence/                # Test persistence
-│   ├── integration/                    # Integration tests
-│   │   ├── test_order_lifecycle.py
-│   │   └── test_fix_session.py
-│   └── load/                           # Load tests
-│       └── test_concurrent.py
-│
-├── docker/
-│   ├── Dockerfile.client
-│   └── Dockerfile.market
-│
-└── docs/
-    ├── architecture.md
-    └── fix-protocol.md
+│   ├── unit/             # core · persistence · transport · config · cli
+│   ├── integration/      # TCP, WebSocket, TLS, demo venue
+│   └── load/             # placeholder
+├── examples/             # acceptor · initiator · toy_venue · driver
+├── docker/               # fixwire.toml · README.md
+├── docs/                 # configuration, operations, audit, conformance
+└── .github/workflows/ci.yml
 ```
 
 ### Core Dependencies
 
-```toml
-[project]
-name = "fixwire"
-version = "0.1.0"
-description = "FIX Protocol Engine"
-requires-python = ">=3.11"
+Runtime dependencies are deliberately small; `pyproject.toml` is the source
+of truth.
 
+```toml
 dependencies = [
-    # Async Framework
-    "uvicorn[standard]>=0.24.0",
-    "fastapi>=0.104.0",
-    "websockets>=12.0",
-    
-    # Data Validation
     "pydantic>=2.5.0",
-    "pydantic-settings>=2.1.0",
-    
-    # Database
-    "sqlalchemy[asyncio]>=2.0.23",
-    "asyncpg>=0.29.0",
-    "alembic>=1.13.0",
-    
-    # Caching & Messaging
-    "redis[hiredis]>=5.0.0",
-    
-    # Utilities
     "structlog>=23.2.0",
-    "python-dotenv>=1.0.0",
-    "tenacity>=8.2.0",
-    "httpx>=0.25.0",
+    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    # Testing
     "pytest>=7.4.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
-    "pytest-xdist>=3.5.0",  # Parallel tests
-    
-    # Code Quality
+    "pytest-xdist>=3.5.0",
     "ruff>=0.1.0",
     "mypy>=1.7.0",
-    
-    # Database Testing
-    "aiosqlite>=0.19.0",  # SQLite for tests
 ]
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/fixwire"]
-
-[tool.ruff]
-target-version = "py311"
-line-length = 88
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B"]
-
-[tool.mypy]
-python_version = "3.11"
-strict = true
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-testpaths = ["tests"]
 ```
 
 ### Infrastructure
 
-- **uv**: Fast Python package manager (replaces pip, poetry, pipenv)
-- **mise**: Tool version manager (Python, Node, etc.)
-- **Python 3.11+**: Full async/await support
-- **FastAPI**: REST API for management and monitoring
-- **WebSockets**: FIX message transport
-- **PostgreSQL**: Durable persistence
-- **Redis**: Session state, caching, pub/sub for distributed components
-- **Docker**: Containerized deployment
-- **Docker Compose**: Local development and testing
+- **uv**: Python package manager and runner
+- **mise**: tool version manager (pins Python 3.11)
+- **Python 3.11+**: async/await
+- **websockets**: FIX over WebSocket
+- **pydantic**: operator configuration validation
+- **structlog**: structured audit logging
+- **Docker**: distroless image (see `docker/README.md`)
+
+No database, cache, message bus, or web framework is required.
 
 ## Message Protocol
 
@@ -608,7 +439,7 @@ testpaths = ["tests"]
 ```
 Client                              Market
   │                                    │
-  │──── WebSocket Connect ────────────►│
+  │──── TCP connect (or WS) ──────────►│
   │                                    │
   │──── Logon (A) ────────────────────►│
   │                                    │
@@ -647,284 +478,87 @@ Client                              Market
 
 ## Deployment
 
-### Docker Compose Structure
+FIXwire is one process: an acceptor that owns a set of FIX sessions. It has
+no database or cache dependency; durable sequence numbers and the resend
+outbox are files when `[storage]` is configured.
 
-```yaml
-version: '3.8'
+### Container
 
-services:
-  # Infrastructure
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: fixwire
-      POSTGRES_USER: fixwire
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-
-  # Application Services
-  market:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.market
-    environment:
-      DATABASE_URL: postgresql+asyncpg://fixwire:${DB_PASSWORD}@postgres:5432/fixwire
-      REDIS_URL: redis://redis:6379/0
-      MARKET_PORT: 8001
-    ports:
-      - "8001:8001"
-    depends_on:
-      - postgres
-      - redis
-
-  client:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.client
-    environment:
-      DATABASE_URL: postgresql+asyncpg://fixwire:${DB_PASSWORD}@postgres:5432/fixwire
-      REDIS_URL: redis://redis:6379/0
-      MARKET_WS_URL: ws://market:8001/fix
-    depends_on:
-      - postgres
-      - redis
-      - market
-
-volumes:
-  postgres_data:
+```sh
+docker build -t fixwire .
+docker run --rm -p 9876:9876 \
+  -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro" fixwire
 ```
 
-### Environment Variables
+See `docker/README.md` for the healthcheck, the non-root user, and storage
+ownership.
 
-```env
-# Database
-DATABASE_URL=postgresql+asyncpg://fixwire:secret@localhost:5432/fixwire
+### Configuration
 
-# Redis
-REDIS_URL=redis://localhost:6379/0
+One TOML file, validated at startup. `fixwire check` prints exactly what
+`serve` will use. Environment overrides use `FIXWIRE_` and `__` between
+levels. Full reference: `docs/CONFIGURATION.md`. Operational guidance:
+`docs/OPERATIONS.md`.
 
-# Market Service
-MARKET_HOST=0.0.0.0
-MARKET_PORT=8001
-MARKET_WS_PATH=/fix
+## HTTP surface
 
-# Client Service
-CLIENT_ID=CLIENT01
-MARKET_WS_URL=ws://localhost:8001/fix
-HEARTBEAT_INTERVAL=30
-
-# Logging
-LOG_LEVEL=INFO
-LOG_FORMAT=json
-```
-
-## API Endpoints
-
-### Management API (FastAPI)
-
-#### Market Service
+There is no REST management API. The only HTTP listener is the health probe:
 
 ```
-GET  /health              - Health check
-GET  /status              - Market status
-GET  /sessions            - Active sessions
-GET  /orders              - List orders
-POST /orders              - Submit order (REST → FIX)
-GET  /executions          - List executions
-GET  /market-data/{symbol} - Get market data
+GET /health/live   200 {"status": "ok"}
+GET /health/ready  200/503 {"status": ..., "listener": ..., "sessions": ...}
 ```
 
-#### Client Service
-
-```
-GET  /health              - Health check
-GET  /status              - Client status
-GET  /orders              - List client orders
-POST /orders              - Submit order
-DELETE /orders/{id}       - Cancel order
-PUT  /orders/{id}         - Modify order
-```
+Management APIs, order entry over HTTP, and dashboards are application-level.
 
 ## Observability
 
 ### Logging
 
-**Structured Logging with structlog:**
+Structured events via `structlog`, with a documented taxonomy in
+`docs/AUDIT_LOGGING.md`. `configure_logging()` renders JSON or console and,
+when configured, writes to a rotating file; third-party stdlib logs share the
+same destination and format.
+
 ```python
 import structlog
 
 logger = structlog.get_logger()
-
-# Context-rich logging
-logger.info(
-    "order.received",
-    client_id="CLIENT01",
-    cl_ord_id="ORD-001",
-    symbol="AAPL",
-    side="BUY",
-    qty=100,
-    price=150.50
-)
+logger.info("session.logon_success", sender="BANK01", target="VENUE")
 ```
 
-**Log Levels:**
-- `DEBUG`: Raw FIX messages, tag-level parsing
-- `INFO`: Session events, order lifecycle, executions
-- `WARNING**: Rejected orders, sequence gaps, reconnect attempts
-- `ERROR`: Connection failures, parsing errors, system errors
+Levels: `DEBUG` per-message traces, `INFO` lifecycle, `WARNING`
+recoverable/refused, `ERROR` session-ending or server-wide. There is no
+`CRITICAL`.
 
-**Log Output:**
-- JSON format for production (structured, searchable)
-- Console format for development (human-readable)
-- All logs include: timestamp, component, session_id, correlation_id
+### Metrics
 
-### Metrics (Prometheus)
+Not implemented. Prometheus and OpenTelemetry are beyond V1.0. The readiness
+probe reports the listener state and active session count.
 
-**Core Metrics:**
+### Health checks
+
 ```
-# Session metrics
-fix_sessions_active gauge "Active FIX sessions"
-fix_session_logon_total counter "Total logons"
-fix_session_logout_total counter "Total logouts"
-
-# Message metrics
-fix_messages_sent_total counter "Messages sent" labels=[msg_type]
-fix_messages_received_total counter "Messages received" labels=[msg_type]
-fix_messages_rejected_total counter "Messages rejected" labels=[reason]
-
-# Order metrics
-fix_orders_new_total counter "New orders"
-fix_orders_filled_total counter "Filled orders"
-fix_orders_cancelled_total counter "Cancelled orders"
-fix_orders_rejected_total counter "Rejected orders"
-fix_order_latency_seconds histogram "Order processing latency"
-
-# System metrics
-fix_heartbeat_timeout_total counter "Heartbeat timeouts"
-fix_reconnect_total counter "Reconnection attempts"
+GET /health/live    - process is running
+GET /health/ready   - the acceptor is listening; reports listener and sessions
 ```
 
-### Health Checks
-
-**Endpoints:**
-```
-GET /health/live    - Liveness probe (is process running?)
-GET /health/ready   - Readiness probe (can serve traffic?)
-```
-
-**Readiness Criteria:**
-- Database connection active
-- Redis connection active
-- WebSocket server listening
-- No critical errors in last 60 seconds
-
-### Distributed Tracing (Future)
-
-- OpenTelemetry integration
-- Trace order lifecycle across components
-- Correlation IDs for request tracking
+Readiness follows the listener, not a database or cache, because the engine
+has neither. Probes are loopback by default; see `docs/CONFIGURATION.md`.
 
 ---
 
-## Development Roadmap
+## Delivery status
 
-### Phase 1: Core Engine (Weeks 1-3)
+The engine is delivered in milestones, tracked with tests in `MILESTONES.md`:
+M0 foundations, M1 runner/transport split, M2 protocol hardening, M3
+resilience, M4 security, M5 resend, M6 FIX 4.4 conformance, M7 release
+packaging. Each milestone is tagged in Git.
 
-**Goal**: Working FIX parser and session management
-
-- [ ] Project setup (uv, mise, pyproject.toml)
-- [ ] FIX 4.4 message parser/serializer
-- [ ] FIXMessage class with tag support
-- [ ] Checksum and body length validation
-- [ ] Session management (logon/logout)
-- [ ] Heartbeat mechanism
-- [ ] Sequence number management
-- [ ] Unit tests (90%+ coverage)
-
-**Deliverable**: Can parse and generate FIX messages, manage sessions
-
-### Phase 2: Transport Layer (Week 4)
-
-**Goal**: WebSocket communication
-
-- [ ] WebSocket server implementation
-- [ ] WebSocket client implementation
-- [ ] Connection management
-- [ ] Message framing (FIX over WebSocket)
-- [ ] Basic error handling
-- [ ] Unit + integration tests
-
-**Deliverable**: Two components can connect and exchange FIX messages
-
-### Phase 3: Client & Market (Weeks 5-7)
-
-**Goal**: Working order flow
-
-- [ ] Client order management (submit, cancel, replace)
-- [ ] Market matching engine (price-time priority)
-- [ ] Execution report generation
-- [ ] End-to-end order lifecycle
-- [ ] Integration tests for full flow
-
-**Deliverable**: Client can submit orders, market can match and fill them
-
-### Phase 4: Persistence & API (Weeks 8-9)
-
-**Goal**: Data persistence and management API
-
-- [ ] SQLAlchemy async models (Order, Execution, MessageLog)
-- [ ] Repository pattern implementation
-- [ ] Message logging (audit trail)
-- [ ] Session state persistence
-- [ ] FastAPI REST API (health, orders, executions)
-- [ ] Repository unit tests
-
-**Deliverable**: Orders persisted, REST API for management
-
-### Phase 5: Production Features (Weeks 10-11)
-
-**Goal**: Production-ready features
-
-- [ ] Structured logging (structlog)
-- [ ] Health check endpoints
-- [ ] Configuration management (pydantic-settings)
-- [ ] Docker + Docker Compose
-- [ ] CI/CD pipeline (GitHub Actions)
-- [ ] Basic metrics (Prometheus)
-
-**Deliverable**: Dockerized, deployable, observable system
-
-### Phase 6: Hardening (Week 12)
-
-**Goal**: Battle-tested reliability
-
-- [ ] Graceful shutdown
-- [ ] Reconnection with exponential backoff
-- [ ] Sequence recovery (ResendRequest)
-- [ ] Rate limiting
-- [ ] Load testing (100+ concurrent)
-- [ ] Documentation
-
-**Deliverable**: Production-ready, tested, documented system
-
-### Phase 7: Future Enhancements (Optional)
-
-**Goal**: Extended capabilities
-
-- [ ] FIX 5.0 support (add alongside 4.4)
-- [ ] Market data feed (snapshot + incremental)
-- [ ] Trade capture messages
-- [ ] Position management
-- [ ] Multi-venue routing
-- [ ] Advanced matching algorithms
+Phases that describe a client, matching venue, REST API, or SQL persistence
+are **application-level** and are not part of the library. A minimal
+application — a quote venue and a driver — lives in `examples/` to show how
+`FIXServer.on_message` is used.
 
 ## Core Patterns
 
@@ -988,7 +622,9 @@ async def graceful_shutdown(signals: set[int], loop):
     loop.stop()
 ```
 
-### 3. Rate Limiting
+### 3. Rate Limiting (application-level, not implemented)
+
+The engine does not rate-limit traffic; an application can in its handler.
 
 ```python
 from datetime import datetime
@@ -1020,72 +656,15 @@ class RateLimiter:
 
 ### 4. Health Checks
 
-```python
-from fastapi import FastAPI
-from pydantic import BaseModel
-
-class HealthResponse(BaseModel):
-    status: str
-    timestamp: datetime
-    uptime: float
-
-@app.get("/health/live", response_model=HealthResponse)
-async def liveness():
-    """Liveness probe: Is process alive?"""
-    return HealthResponse(
-        status="healthy",
-        timestamp=datetime.utcnow(),
-        uptime=get_uptime()
-    )
-
-@app.get("/health/ready", response_model=HealthResponse)
-async def readiness():
-    """Readiness probe: Can serve traffic?"""
-    db_ok = await check_database()
-    redis_ok = await check_redis()
-    
-    all_healthy = db_ok and redis_ok
-    
-    return HealthResponse(
-        status="healthy" if all_healthy else "unhealthy",
-        timestamp=datetime.utcnow(),
-        uptime=get_uptime()
-    )
-```
+Implemented by `fixwire.health.HealthServer`: two routes, hand-written HTTP,
+no framework. `live` never consults session state; `ready` follows the
+listener. See `docs/CONFIGURATION.md` and `docs/OPERATIONS.md`.
 
 ### 5. Configuration Management
 
-```python
-from pydantic_settings import BaseSettings
-from pydantic import Field
-
-class Settings(BaseSettings):
-    """Application settings with validation."""
-    
-    # Database
-    database_url: str = Field(..., env="DATABASE_URL")
-    
-    # Redis
-    redis_url: str = Field("redis://localhost:6379/0", env="REDIS_URL")
-    
-    # FIX Protocol
-    fix_version: str = Field("FIX.4.4", env="FIX_VERSION")
-    fix_sender_comp_id: str = Field(..., env="FIX_SENDER_COMP_ID")
-    fix_target_comp_id: str = Field(..., env="FIX_TARGET_COMP_ID")
-    fix_heartbeat_interval: int = Field(30, env="FIX_HEARTBEAT_INTERVAL")
-    
-    # Server
-    host: str = Field("0.0.0.0", env="HOST")
-    port: int = Field(8000, env="PORT")
-    
-    # Logging
-    log_level: str = Field("INFO", env="LOG_LEVEL")
-    log_format: str = Field("json", env="LOG_FORMAT")
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
-```
+One TOML file plus `FIXWIRE_*` environment overrides, merged and validated
+once at startup by `fixwire.config.load_config`. `fixwire check` prints the
+resolved result. See `docs/CONFIGURATION.md`.
 
 ## Error Handling
 
@@ -1096,7 +675,7 @@ class Settings(BaseSettings):
 | **Connection** | WebSocket disconnect, timeout | Reconnect with backoff |
 | **Protocol** | Invalid message, sequence gap | Log error, send Reject |
 | **Business** | Invalid order, insufficient funds | Send ExecutionReport (Rejected) |
-| **System** | Database down, Redis unavailable | Circuit breaker, alerting |
+| **System** | Listener cannot bind, storage write fails | Fail fast at startup; alert |
 
 ### Connection Errors
 
@@ -1118,9 +697,10 @@ class Settings(BaseSettings):
 
 ### System Errors
 
-- **Database Unavailable**: Circuit breaker open, use Redis cache
-- **Redis Unavailable**: Degraded mode, in-memory only
-- **External Service Down**: Use circuit breaker, return cached data
+- **Listener cannot bind**: startup fails with a clear error; fix the address
+- **Storage write fails**: the session refuses to send (write-ahead) and the
+  store error surfaces; the peer never sees a number we cannot replay
+- **Disk full**: the same write-ahead failure, plus an operator alert
 
 ### Error Response Format
 
@@ -1145,366 +725,133 @@ class ErrorResponse(BaseModel):
     # }
 ```
 
+## Transport Layer Design
+
+### Protocol (structural subtyping)
+
+`Transport` is a `Protocol`; implementations do not inherit from it.
+
+```python
+class Transport(Protocol):
+    async def connect(self) -> None: ...
+    async def send(self, data: bytes) -> None: ...
+    async def receive(self) -> bytes: ...
+    async def close(self) -> None: ...
+    @property
+    def is_connected(self) -> bool: ...
+    @property
+    def security(self) -> TransportSecurity: ...
+```
+
+`receive()` raises on EOF; it never returns `b""`, so "peer closed" is not
+confused with "nothing to read".
+
+**Implementations:** `TcpTransport`/`TcpServer`, `WebSocketTransport`/
+`WebSocketServer`/`WebSocketTransportAdapter`, `InMemoryTransport`.
+
+**Usage:** the runner owns the transport; the session never sees it.
+
+```python
+session = FIXSession(SessionConfig(sender_comp_id="CLIENT",
+                                   target_comp_id="VENUE"))
+runner = FIXSessionRunner(session, TcpTransport("127.0.0.1", 9876))
+await runner.connect()
+```
+
+---
+
+## Testing Methodology
+
+### Philosophy: TDD First
+
+We follow **Test-Driven Development (TDD)** to fail early and design better APIs:
+
+1. **Red** — Write a failing test that defines desired behavior
+2. **Green** — Write minimal code to pass the test
+3. **Refactor** — Improve code while keeping tests green
+
+**Why TDD?**
+- **Fail early** — Catch design issues before implementation grows
+- **Better APIs** — Tests drive clean, testable interfaces
+- **Regression safety** — Every bug gets a test before the fix
+- **Documentation** — Tests show how code should be used
+
+**When to write tests:**
+- **Before code** — For new features (TDD cycle)
+- **During bugs** — Write failing test first, then fix
+- **After code** — Only for existing untested code (legacy)
+
+**Test organization:**
+- Unit tests: Test components in isolation
+- Integration tests: Test component interactions
+- Load tests: Test performance under stress
+- Chaos tests: Test resilience to failures
+
+**Test structure (AAA Pattern):**
+```python
+def test_example(self):
+    """Description of what is being tested."""
+    # Arrange - Set up test fixtures
+    msg = FIXMessage()
+    
+    # Act - Perform the action
+    msg[35] = "D"
+    
+    # Assert - Verify the result
+    assert msg[35] == "D"
+```
+
+Each test follows:
+1. **Arrange** — Set up fixtures, mocks, and test data
+2. **Act** — Execute the code being tested
+3. **Assert** — Verify the expected outcome
+
+---
+
 ## Testing Strategy
 
-### Test Structure
+> The real suite lives in `tests/`; run it with `uv run pytest tests -q`.
+
+### Structure
 
 ```
 tests/
-├── conftest.py
 ├── unit/
-│   ├── core/
-│   │   ├── test_parser.py
-│   │   ├── test_serializer.py
-│   │   ├── test_message.py
-│   │   └── test_session.py
-│   ├── client/
-│   │   └── test_order_manager.py
-│   ├── market/
-│   │   └── test_matching_engine.py
-│   └── persistence/
-│       ├── test_order_repository.py
-│       └── test_execution_repository.py
-├── integration/
-│   ├── test_order_lifecycle.py
-│   └── test_fix_session.py
-└── load/
-    └── test_concurrent.py
+│   ├── core/            # message, parser, session, groups, sequence, resend
+│   ├── persistence/     # file sequence store, file outbox
+│   ├── transport/       # memory, websocket config, TLS config
+│   ├── test_config.py   # TOML, environment, validation
+│   ├── test_cli.py      # check/serve/healthcheck wiring
+│   ├── test_runner.py   # tasks, teardown, reconnect, backpressure
+│   ├── test_server.py   # admission, registry, on_message
+│   ├── test_health.py   # probes
+│   ├── test_logging_config.py
+│   └── test_logging_taxonomy.py
+├── integration/         # TCP, WebSocket, TLS round-trips, demo venue
+└── load/                # placeholder
 ```
 
-### Unit Tests
+### Conventions
 
-**Coverage Target: 90%+**
+- TDD: a failing test first for new behavior and bug fixes.
+- AAA comments (`# Arrange`, `# Act`, `# Assert`) where the setup is not
+  self-evident.
+- Guards are mutation-tested: remove the check and the test must fail.
+- `tests/unit/test_logging_taxonomy.py` parses the source and fails on an
+  unknown event namespace, level, or a dynamically built event name.
+- `tests/unit/test_conformance_matrix.py` keeps `docs/FIX44_CONFORMANCE.md`
+  in step with the implementation.
 
-**Core Engine Tests:**
-```python
-# tests/unit/core/test_parser.py
+### Running
 
-import pytest
-from fixwire.core.parser import FIXParser
-from fixwire.core.message import FIXMessage
-
-
-class TestFIXParser:
-    """Test FIX message parsing."""
-
-    def test_parse_single_message(self):
-        """Parse a valid FIX message."""
-        raw = b"8=FIX.4.4\x019=85\x0135=D\x0149=CLIENT01\x0156=MARKET01\x0134=1\x0152=20231220-14:30:00.000\x0111=ORD001\x0121=1\x0155=AAPL\x0154=1\x0138=100\x0140=2\x0144=150.50\x0110=128\x01"
-        parser = FIXParser()
-        messages = parser.parse(raw)
-        
-        assert len(messages) == 1
-        assert messages[0].msg_type == "D"
-        assert messages[0]["55"] == "AAPL"
-    
-    def test_parse_multiple_messages(self):
-        """Parse multiple messages in a single buffer."""
-        # Test batch parsing
-        pass
-    
-    def test_parse_incomplete_message(self):
-        """Handle incomplete message (missing checksum)."""
-        pass
-    
-    def test_checksum_validation(self):
-        """Validate message checksum."""
-        pass
-    
-    def test_body_length_validation(self):
-        """Validate body length calculation."""
-        pass
-
-
-class TestFIXMessage:
-    """Test FIX message object."""
-
-    def test_get_tag_value(self):
-        """Get tag value by number."""
-        msg = FIXMessage()
-        msg["35"] = "D"
-        assert msg["35"] == "D"
-        assert msg.msg_type == "D"
-    
-    def test_set_tag_value(self):
-        """Set tag value."""
-        pass
-    
-    def test_remove_tag(self):
-        """Remove a tag."""
-        pass
-    
-    def test_iteration(self):
-        """Iterate over tags."""
-        pass
-    
-    def test_equality(self):
-        """Message equality comparison."""
-        pass
+```sh
+uv run pytest tests -q                 # all
+uv run pytest tests/unit -q            # unit only
+uv run pytest tests/integration -q     # sockets, TLS
+uv run pytest tests --cov=fixwire      # coverage
 ```
 
-**Matching Engine Tests:**
-```python
-# tests/unit/market/test_matching_engine.py
-
-import pytest
-from fixwire.market.matching import MatchingEngine
-from fixwire.core.message import FIXMessage
-
-
-class TestMatchingEngine:
-    """Test order matching logic."""
-
-    def test_match_buy_and_sell(self):
-        """Match compatible buy and sell orders."""
-        engine = MatchingEngine()
-        
-        buy_order = self._create_order("D", "AAPL", "1", 100, 150.00)
-        sell_order = self._create_order("D", "AAPL", "2", 100, 150.00)
-        
-        engine.add_order(buy_order)
-        fill = engine.add_order(sell_order)
-        
-        assert fill is not None
-        assert fill.last_qty == 100
-        assert fill.last_px == 150.00
-    
-    def test_no_match_price_mismatch(self):
-        """No match when prices don't overlap."""
-        pass
-    
-    def test_partial_fill(self):
-        """Partial fill when quantities differ."""
-        pass
-    
-    def test_price_time_priority(self):
-        """FIFO at same price level."""
-        pass
-    
-    def test_cancel_order(self):
-        """Cancel an existing order."""
-        pass
-    
-    def test_replace_order(self):
-        """Replace an existing order."""
-        pass
-
-    def _create_order(self, msg_type, symbol, side, qty, price):
-        """Helper to create test orders."""
-        msg = FIXMessage()
-        msg["35"] = msg_type
-        msg["55"] = symbol
-        msg["54"] = side
-        msg["38"] = str(qty)
-        msg["44"] = str(price)
-        return msg
-```
-
-### Integration Tests
-
-**End-to-End Flow:**
-```python
-# tests/integration/test_order_lifecycle.py
-
-import pytest
-from fixwire.client import FIXClient
-from fixwire.market import FIXMarket
-
-
-@pytest.mark.integration
-class TestOrderLifecycle:
-    """Test complete order lifecycle."""
-
-    @pytest.mark.asyncio
-    async def test_new_order_fill(self):
-        """New order → Execution Report (Fill)."""
-        market = FIXMarket()
-        client = FIXClient()
-        
-        async with market.run(), client.connect(market.url):
-            # Submit order
-            order = await client.new_order(
-                symbol="AAPL",
-                side="BUY",
-                qty=100,
-                price=150.00
-            )
-            
-            # Wait for execution
-            exec_report = await client.wait_for_execution(order.cl_ord_id)
-            
-            assert exec_report.ord_status == "2"  # Filled
-            assert exec_report.last_qty == 100
-    
-    @pytest.mark.asyncio
-    async def test_cancel_order(self):
-        """New order → Cancel → Execution Report (Cancelled)."""
-        pass
-    
-    @pytest.mark.asyncio
-    async def test_replace_order(self):
-        """New order → Replace → Execution Report (Replaced)."""
-        pass
-    
-    @pytest.mark.asyncio
-    async def test_session_reconnect(self):
-        """Test session reconnection after disconnect."""
-        pass
-```
-
-### Test Configuration
-
-```python
-# conftest.py
-
-import pytest
-import asyncio
-from typing import AsyncGenerator
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-
-from fixwire.core.parser import FIXParser
-from fixwire.core.message import FIXMessage
-from fixwire.persistence.database import Base
-
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create event loop for async tests."""
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
-
-
-@pytest.fixture
-async def db_engine():
-    """Test database engine (SQLite for tests)."""
-    engine = create_async_engine("sqlite+aiosqlite:///test.db")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield engine
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
-
-
-@pytest.fixture
-async def db_session(db_engine) -> AsyncGenerator[AsyncSession, None]:
-    """Test database session."""
-    async with AsyncSession(db_engine) as session:
-        yield session
-
-
-@pytest.fixture
-def fix_parser() -> FIXParser:
-    """FIX parser instance."""
-    return FIXParser()
-
-
-@pytest.fixture
-def sample_logon() -> FIXMessage:
-    """Sample logon message."""
-    msg = FIXMessage()
-    msg["8"] = "FIX.4.4"
-    msg["35"] = "A"
-    msg["49"] = "CLIENT01"
-    msg["56"] = "MARKET01"
-    msg["34"] = "1"
-    msg["52"] = "20231220-14:30:00.000"
-    msg["98"] = "0"
-    msg["108"] = "30"
-    return msg
-
-
-@pytest.fixture
-def sample_new_order() -> FIXMessage:
-    """Sample new order message."""
-    msg = FIXMessage()
-    msg["35"] = "D"
-    msg["49"] = "CLIENT01"
-    msg["56"] = "MARKET01"
-    msg["11"] = "ORD-001"
-    msg["21"] = "1"
-    msg["55"] = "AAPL"
-    msg["54"] = "1"
-    msg["38"] = "100"
-    msg["40"] = "2"
-    msg["44"] = "150.50"
-    msg["59"] = "0"
-    return msg
-```
-
-### Running Tests
-
-```bash
-# Unit tests
-pytest tests/unit/ -v --cov=fixwire --cov-report=html
-
-# Integration tests
-pytest tests/integration/ -v --cov=fixwire
-
-# All tests with coverage
-pytest tests/ -v --cov=fixwire --cov-report=html --cov-report=term-missing
-
-# Load tests
-pytest tests/load/ -v --benchmark-only
-```
-
-### CI/CD Integration
-
-```yaml
-# .github/workflows/test.yml
-
-name: Tests
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.11'
-      - name: Install dependencies
-        run: pip install -e .[dev]
-      - name: Run tests
-        run: pytest tests/ --cov=fixwire --cov-report=xml
-      - name: Upload coverage
-        uses: codecov/codecov-action@v3
-```
-
-### Load Tests
-
-```python
-# tests/load/test_concurrent_connections.py
-
-import asyncio
-import pytest
-from fixwire.client import FIXClient
-
-
-@pytest.mark.load
-class TestConcurrentConnections:
-    """Load testing for concurrent connections."""
-
-    @pytest.mark.asyncio
-    async def test_100_concurrent_clients(self):
-        """Handle 100 concurrent client connections."""
-        clients = [FIXClient() for _ in range(100)]
-        
-        async def connect_and_trade(client):
-            async with client.connect(MARKET_URL):
-                await client.new_order("AAPL", "BUY", 100, 150.00)
-        
-        # Run all concurrently
-        await asyncio.gather(*[connect_and_trade(c) for c in clients])
-    
-    @pytest.mark.asyncio
-    async def test_message_throughput(self):
-        """Measure messages per second."""
-        pass
-```
+Load tests are a placeholder; there is no benchmark suite yet.
 
 ## Security
 
@@ -1605,56 +952,49 @@ def log_order_event(
 
 ### ✅ Architecture
 
-- [x] Clean Architecture (Hexagonal)
-- [x] Separation of Concerns
-- [x] Dependency Injection
-- [x] SOLID Principles
+- [x] Protocol core independent of frameworks
+- [x] Transport behind a structural protocol
+- [x] Configuration validated at startup
 
 ### ✅ Resilience
 
-- [x] Retry with Exponential Backoff
-- [x] Timeout Management
-- [x] Graceful Shutdown
-- [x] Reconnection Logic
-- [x] Sequence Recovery
+- [x] Reconnect with jittered backoff
+- [x] Timeout management for logon and logout
+- [x] Graceful shutdown (sessions log out, listener closes)
+- [x] Sequence persistence and resend replay
+- [x] Bounded send and callback queues
 
 ### ✅ Performance
 
-- [x] Connection Pooling
-- [x] Async I/O (Python asyncio)
-- [x] Rate Limiting
+- [x] Async I/O (asyncio)
+- [ ] Rate limiting (application-level, not in the engine)
 
 ### ✅ Observability
 
-- [x] Structured Logging (JSON)
-- [x] Health Check Endpoints
-- [x] Request Correlation IDs
+- [x] Structured logging with an enforced taxonomy
+- [x] Liveness and readiness probes
+- [ ] Request correlation IDs (not implemented)
 
 ### ✅ Security
 
-- [x] Input Validation (Pydantic)
-- [x] Rate Limiting
-- [x] Audit Logging
+- [x] TLS and mTLS with verification on by default
+- [x] Plaintext admission control
+- [x] Credential redaction in diagnostics
+- [x] Audit event taxonomy
 
 ### ✅ Testing
 
-- [x] Unit Tests (90%+ coverage)
-- [x] Integration Tests
-- [x] Load Tests
-- [x] CI/CD Pipeline
+- [x] Unit and integration tests
+- [x] FIX 4.4 conformance matrix
+- [x] Mutation-checked guards
+- [x] CI on Python 3.11, 3.12, and 3.13
+- [ ] Load tests (placeholder directory only)
 
 ### ✅ Deployment
 
-- [x] Docker Containers
-- [x] Docker Compose
-- [x] Configuration Management
-- [x] Health Checks
-
-### ✅ Operations
-
-- [x] Graceful Shutdown
-- [x] Error Handling
-- [x] Monitoring & Alerting
+- [x] Distroless container with a CLI healthcheck
+- [x] Configuration management (TOML + environment)
+- [ ] Signed releases (keys and process, not code)
 
 ## Performance Targets
 
@@ -1668,80 +1008,69 @@ def log_order_event(
 
 ## Monitoring
 
-### Health Check Endpoints
+### Health check endpoints
 
 ```
-GET /health/live    - Is process alive?
-GET /health/ready   - Can serve traffic?
+GET /health/live    - Is the process alive?
+GET /health/ready   - Is the acceptor listening? (listener, sessions)
 ```
 
-### Basic Metrics
+### Not implemented
 
-- Active sessions count
-- Order throughput (orders/sec)
-- Message latency (P95, P99)
-- Error rate
-- Reconnection attempts
+Metrics, latency histograms, and alerting are not part of the engine. Ship
+the JSON log stream to a collector and alert on the documented events in
+`docs/AUDIT_LOGGING.md`.
 
 ## Quick Start
 
-### Prerequisites
+### Install
 
-```bash
-# Install mise
-curl https://mise.run | sh
-
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Activate mise
-eval "$(mise activate bash)"
-```
-
-### Setup
-
-```bash
-# Clone repository
-git clone https://github.com/yourusername/fixwire.git
-cd fixwire
-
-# Install tools
-mise install
-
-# Install dependencies
+```sh
+git clone https://github.com/MatiasAgelvis/Fixwire.git
+cd Fixwire
 uv venv
 uv pip install -e ".[dev]"
-
-# Configure environment
-cp .env.example .env
-# Edit .env with your settings
-
-# Run database migrations
-uv run alembic upgrade head
-
-# Run tests
-uv run pytest tests/ -v --cov=fixwire
-
-# Start development server
-uv run uvicorn fixwire.api.app:app --reload
 ```
 
-### Docker
+### Configure
 
-```bash
-# Start all services
-docker-compose up -d
+```toml
+# fixwire.toml
+[transport]
+kind = "tcp"
+host = "0.0.0.0"
+port = 9876
 
-# View logs
-docker-compose logs -f
+[session]
+sender_comp_id = "VENUE"
+target_comp_id = "CLIENT"
 
-# Run tests
-docker-compose run --rm test
+[server]
+require_tls = false  # demo only
+```
 
-# Stop all services
-docker-compose down
+### Run
+
+```sh
+uv run fixwire check --config fixwire.toml
+uv run fixwire serve --config fixwire.toml
+```
+
+### Try the examples
+
+```sh
+python examples/toy_venue.py --port 9876
+python examples/driver.py --port 9876 --symbol EURUSD --seconds 10
+```
+
+### Container
+
+```sh
+docker build -t fixwire .
+docker run --rm -p 9876:9876 \
+  -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro" fixwire
 ```
 
 ## License
 
-MIT License - See LICENSE file for details
+Apache License 2.0 - See LICENSE file for details

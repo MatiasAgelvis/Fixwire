@@ -1,0 +1,220 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build distribution and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync
+      - name: Check the tag matches the version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pyproject="$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          package="$(uv run python -c 'import fixwire; print(fixwire.__version__)')"
+          echo "tag=$tag pyproject=$pyproject package=$package"
+          test "$tag" = "$pyproject"
+          test "$tag" = "$package"
+      - run: uv build
+      - name: Install the wheel into a clean environment
+        run: |
+          uv venv /tmp/release-smoke
+          uv pip install --python /tmp/release-smoke/bin/python dist/*.whl
+          /tmp/release-smoke/bin/fixwire --help >/dev/null
+          /tmp/release-smoke/bin/fixwire --version
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the distribution SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan /tmp/release-smoke
+          -o cyclonedx-json=fixwire.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire.cdx.json
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum fixwire-* > ../SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-meta
+          path: |
+            SHA256SUMS
+            fixwire.cdx.json
+          if-no-files-found: error
+
+  pypi:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          # A re-run of the workflow after a later step failed must not fail
+          # on an already-published version.
+          skip-existing: true
+
+  image:
+    name: Build, push, and sign the image
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Compute the image name and tags
+        id: meta
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${GITHUB_REF_NAME#v}"
+          tags="${image}:${version}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tags="${tags},${image}:${version%.*}"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Pull the pushed digest for scanning
+        run: >-
+          docker pull
+          ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the image SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan
+          docker:${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          -o cyclonedx-json=fixwire-image.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire-image.cdx.json
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.5.2'
+      - name: Sign the image digest
+        run: >-
+          cosign sign --yes
+          ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+      - name: Attest the image SBOM
+        run: >-
+          cosign attest --yes --type cyclonedx
+          --predicate fixwire-image.cdx.json
+          ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+      - name: Record the published reference
+        run: >-
+          echo
+          "${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}"
+          > IMAGE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-image
+          path: |
+            fixwire-image.cdx.json
+            IMAGE
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    needs: [build, pypi, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-meta
+          path: meta
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+          path: meta
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.5.2'
+      - name: Sign the distribution blobs
+        run: |
+          for file in dist/*; do
+            cosign sign-blob --yes --new-bundle-format \
+              "$file" --bundle "${file}.sigstore.json"
+          done
+      - name: Validate the signature bundles
+        run: |
+          for bundle in dist/*.sigstore.json; do
+            python3 -c "import json,sys; data=json.load(open(sys.argv[1])); assert data.get('mediaType') and data.get('verificationMaterial'), sys.argv[1]" "$bundle"
+          done
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          args=(--verify-tag --title "FIXwire ${GITHUB_REF_NAME}" --generate-notes)
+          if [[ "$version" =~ [a-zA-Z] ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            dist/* meta/*
