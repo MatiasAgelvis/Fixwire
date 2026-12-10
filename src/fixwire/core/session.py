@@ -175,7 +175,15 @@ class _SessionState:
     """FIX Session Internal State."""
     status: SessionStatus = SessionStatus.DISCONNECTED
     incoming_seq_num: int = 0
+    # Highest inbound number actually delivered to the application. It can
+    # lag incoming_seq_num while a requested resend is replayed, so a
+    # restart re-requests the open gap instead of skipping it.
+    last_delivered_incoming: int = 0
     outgoing_seq_num: int = 0
+    # True when _restore_sequence() adopted a stored baseline. A fresh
+    # session adopts the peer's first Logon sequence instead of treating
+    # it as a gap starting at 1.
+    had_persisted_state: bool = False
     last_received_time: datetime | None = None
     last_sent_time: datetime | None = None
     test_request_id: str | None = None
@@ -293,9 +301,12 @@ class FIXSession:
         """Adopt persisted numbers, if this session has any."""
         state = await self._store.load(self._session_key)
         if state is None:
+            self._state.had_persisted_state = False
             return
+        self._state.had_persisted_state = True
         self._state.outgoing_seq_num = state.outgoing
         self._state.incoming_seq_num = state.incoming
+        self._state.last_delivered_incoming = state.incoming
         logger.info("session.sequence_restored",
                     outgoing=state.outgoing,
                     incoming=state.incoming,
@@ -303,13 +314,19 @@ class FIXSession:
                     target=self.config.target_comp_id)
 
     async def _persist_sequence(self) -> None:
-        """Write the current numbers through to the store."""
+        """Write the current numbers through to the store.
+
+        ``incoming`` is the last *delivered* number, not the transient
+        expected baseline. During a resend the two differ, and persisting the
+        delivered value means a restart re-requests the gap instead of
+        believing it was filled.
+        """
         await self._store.save(
             SequenceState(
                 sender_comp_id=self.config.sender_comp_id,
                 target_comp_id=self.config.target_comp_id,
                 outgoing=self._state.outgoing_seq_num,
-                incoming=self._state.incoming_seq_num,
+                incoming=self._state.last_delivered_incoming,
             )
         )
 
@@ -735,6 +752,7 @@ class FIXSession:
 
         if received == expected:
             self._state.incoming_seq_num = received
+            self._state.last_delivered_incoming = received
             await self._persist_sequence()
             return True
 
@@ -746,7 +764,17 @@ class FIXSession:
             await self._request_resend(expected, received - 1)
             return False
 
-        if msg.get(Tags.POSS_DUP_FLAG) == "Y":  # a retransmission, already seen
+        if msg.get(Tags.POSS_DUP_FLAG) == "Y":  # a retransmission
+            if received > self._state.last_delivered_incoming:
+                # A replay of a message we never delivered: the resend we
+                # requested has arrived. Hand it to the application; the
+                # expected baseline is already past it, so leave it alone.
+                self._state.last_delivered_incoming = received
+                await self._persist_sequence()
+                logger.debug("session.replay_delivered",
+                             expected=expected,
+                             received=received)
+                return True
             logger.debug("session.duplicate_ignored",
                          expected=expected,
                          received=received)
@@ -844,10 +872,22 @@ class FIXSession:
         ):
             return
 
+        expected = self.get_next_expected_seq_num()
+        gap = self._state.had_persisted_state and msg.sequence > expected
+        if gap:
+            logger.warning("session.sequence_gap",
+                           expected=expected,
+                           received=msg.sequence,
+                           phase="logon")
         self._state.incoming_seq_num = msg.sequence
+        if not gap:
+            self._state.last_delivered_incoming = msg.sequence
+
         self.status = SessionStatus.LOGGED_ON
         self._state.logon_time = utc_now()
         await self._persist_sequence()
+        if gap:
+            await self._request_resend(expected, msg.sequence - 1)
         logger.info("session.logon_success",
                     sender=self.config.sender_comp_id,
                     target=self.config.target_comp_id)
@@ -871,7 +911,17 @@ class FIXSession:
             # The peer identity is known now, so persisted numbers can be
             # adopted before the Logon response consumes one.
             await self._restore_sequence()
+
+        expected = self.get_next_expected_seq_num()
+        gap = self._state.had_persisted_state and msg.sequence > expected
+        if gap:
+            logger.warning("session.sequence_gap",
+                           expected=expected,
+                           received=msg.sequence,
+                           phase="logon")
         self._state.incoming_seq_num = msg.sequence
+        if not gap:
+            self._state.last_delivered_incoming = msg.sequence
 
         # Echo the flag so the initiator knows the reset was honoured.
         response = FIXMessageFactory.create_logon(
@@ -891,6 +941,8 @@ class FIXSession:
             logger.info("session.logon_received",
                         sender=msg.sender,
                         target=msg.target)
+        if gap and self.status == SessionStatus.LOGGED_ON:
+            await self._request_resend(expected, msg.sequence - 1)
 
     async def _terminate_duplicate_logon(self, msg: FIXMessage) -> None:
         """Refuse a Logon on an established session.
@@ -1183,18 +1235,23 @@ class FIXSession:
 
         if msg.gap_fill_flag:
             expected = self.get_next_expected_seq_num()
-            if new_seq <= expected:
+            if new_seq < expected:
                 logger.warning("session.gap_fill_stale",
                                expected=expected,
                                new_seq_no=new_seq)
                 return
-            self._state.incoming_seq_num = new_seq - 1
+            if new_seq > expected:
+                self._state.incoming_seq_num = new_seq - 1
+            # ``new_seq == expected`` confirms a gap already implicit in an
+            # adopted Logon baseline; the range still counts as delivered.
+            self._state.last_delivered_incoming = new_seq - 1
             await self._persist_sequence()
             logger.info("session.gap_fill",
                        new_seq=new_seq)
             return
 
         self._state.incoming_seq_num = new_seq - 1
+        self._state.last_delivered_incoming = new_seq - 1
         await self._persist_sequence()
         logger.info("session.sequence_reset",
                    new_seq=new_seq)
@@ -1369,4 +1426,6 @@ class FIXSession:
         """Reset both incoming and outgoing sequence numbers."""
         self._state.incoming_seq_num = 0
         self._state.outgoing_seq_num = 0
+        self._state.last_delivered_incoming = 0
+        self._state.had_persisted_state = False
         logger.info("session.sequences_reset")
