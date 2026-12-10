@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import signal
 
 import structlog
@@ -38,6 +39,10 @@ def parse_args() -> argparse.Namespace:
         "--seconds", type=float, default=5.0,
         help="How long to listen (default: 5)",
     )
+    parser.add_argument(
+        "--quiet", action="store_true",
+        help="Print quotes only, without session logs",
+    )
     return parser.parse_args()
 
 
@@ -59,7 +64,7 @@ def _print_snapshot(sender: str, msg: FIXMessage) -> None:
 
 async def main() -> None:
     args = parse_args()
-    configure_logging()
+    configure_logging(level=logging.WARNING if args.quiet else logging.INFO)
 
     session = FIXSession(
         SessionConfig(
