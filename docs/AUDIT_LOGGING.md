@@ -141,6 +141,7 @@ editing this document and `ALLOWED_ROOTS` in that test.
 | `session.sequence_gap` | warning | MsgSeqNum above expected: ResendRequest queued |
 | `session.sequence_too_low` | error | MsgSeqNum below expected: session terminated |
 | `session.duplicate_ignored` | debug | Low MsgSeqNum with PossDupFlag=Y |
+| `session.replay_delivered` | debug | Requested replay with an undelivered MsgSeqNum handed to the app |
 | `session.resend_request` | info | Peer asked for a range |
 | `session.resend_replayed` | info | Range answered: replays and gap fills queued |
 | `session.resend_request_empty` | warning | Range starts past our last sent message; nothing to answer |
