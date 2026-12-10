@@ -144,8 +144,8 @@ mise run lint
 mise run typecheck
 ```
 
-The suite runs on Python 3.11 and 3.12; CI also builds the wheel and the
-container. See [MILESTONES.md](MILESTONES.md) for delivery status and
+The suite runs on Python 3.11, 3.12, and 3.13; CI also builds the wheel and
+the container. See [MILESTONES.md](MILESTONES.md) for delivery status and
 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for known limitations.
 
 ## Documentation

@@ -169,16 +169,18 @@ CI produces two CycloneDX SBOMs and keeps them as workflow artifacts:
 
 | Artifact | Covers |
 |---|---|
-| `fixwire-sbom` | The built wheel and sdist in `dist/` |
+| `fixwire-sbom` | The wheel installed into a clean environment: its exact runtime dependency set |
 | `fixwire-image-sbom` | The container image, all layers |
 
 A release will publish both alongside the wheel and attach the image SBOM to
 the pushed image digest. Until that pipeline exists, they are workflow
-artifacts; generate them locally with
-[Syft](https://github.com/anchore/syft):
+artifacts. A wheel archive is opaque to Syft, so scan the environment it
+installs into, not `dist/`:
 
 ```sh
-syft scan dist -o cyclonedx-json=fixwire.cdx.json
+uv venv /tmp/fixwire-sbom
+uv pip install --python /tmp/fixwire-sbom/bin/python dist/*.whl
+syft scan /tmp/fixwire-sbom -o cyclonedx-json=fixwire.cdx.json
 syft scan docker:fixwire -o cyclonedx-json=fixwire-image.cdx.json
 ```
 

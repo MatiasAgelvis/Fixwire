@@ -17,7 +17,7 @@ There are three ways to install it:
 
 | Requirement | Notes |
 |---|---|
-| Python | 3.11 or 3.12. The suite and CI cover both. |
+| Python | 3.11, 3.12, or 3.13. The suite and CI cover all three. |
 | A FIX 4.4 counterparty | An initiator to log on, or an acceptor to log on to. |
 | Certificates | Only for TLS deployments. Plaintext is refused by default; see [TLS](#tls). |
 | Docker | Only for the container path. |

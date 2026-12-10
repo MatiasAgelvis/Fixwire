@@ -47,7 +47,7 @@ Specific cases for a FIX engine:
 - **Log events** are an audit contract. Renaming one is MAJOR; adding one is
   MINOR. Removing one follows the deprecation policy below.
 - **Dropping a Python version** is MAJOR, announced in the previous MINOR.
-  V1.0 supports Python 3.11 and 3.12.
+  V1.0 supports Python 3.11, 3.12, and 3.13.
 
 ## Pre-1.0
 
