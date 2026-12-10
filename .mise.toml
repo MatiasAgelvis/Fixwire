@@ -13,3 +13,4 @@ test-coverage = "uv run pytest tests/ -v --cov=fixwire --cov-report=term-missing
 lint = "uv run ruff check src/ tests/ examples/"
 format = "uv run ruff format src/ tests/ examples/"
 typecheck = "uv run mypy src/"
+demo = "uv run python examples/demo.py"
