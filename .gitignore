@@ -54,3 +54,6 @@ Thumbs.db
 
 # uv
 uv.lock
+
+# Java (interop harness)
+interop/quickfixj/target/
