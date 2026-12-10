@@ -7,7 +7,7 @@ venue. Application messages are handed to a handler you supply; see
 
 There are three ways to install it:
 
-- [From a wheel](#from-a-wheel) — a Python environment, for embedding or a
+- [From PyPI](#from-pypi) — a Python environment, for embedding or a
   systemd service.
 - [From a checkout](#from-a-checkout) — for development or when no release is
   available.
@@ -26,10 +26,19 @@ FIXwire has no database, cache, or message bus. The only optional runtime
 state is the two directories in `[storage]`, if you want sequence numbers and
 the resend outbox to survive a restart.
 
-## From a wheel
+## From PyPI
 
-FIXwire is not on PyPI yet. Build the wheel from a checkout and install it
-into any environment:
+```sh
+pip install fixwire
+```
+
+Release candidates are pre-releases:
+
+```sh
+pip install --pre fixwire
+```
+
+To build a wheel yourself from a checkout:
 
 ```sh
 git clone https://github.com/MatiasAgelvis/Fixwire.git
@@ -38,8 +47,6 @@ uv build
 python -m venv /opt/fixwire/venv
 /opt/fixwire/venv/bin/pip install dist/fixwire-*.whl
 ```
-
-Once a release is published, the same step is `pip install fixwire`.
 
 Verify the entry point:
 
