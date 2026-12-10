@@ -29,6 +29,7 @@ from urllib.request import urlopen
 import structlog
 from pydantic import ValidationError
 
+from fixwire import __version__
 from fixwire.config import (
     LOG_LEVELS,
     AppConfig,
@@ -81,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
     common = _common_parser()
     parser = argparse.ArgumentParser(
         prog="fixwire", description="FIX 4.4 session engine"
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser(
