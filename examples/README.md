@@ -26,7 +26,7 @@ answers MarketDataRequest and drives a random-walk price.
 
 ```sh
 # terminal 1 — the venue (quotes EURUSD by default)
-python examples/toy_venue.py --port 9876 --interval 1
+python examples/toy_venue.py --port 9876 --interval 1 --seed 42
 
 # terminal 2 — subscribe and print the quotes
 python examples/driver.py --port 9876 --symbol EURUSD --seconds 10
@@ -34,8 +34,20 @@ python examples/driver.py --port 9876 --symbol EURUSD --seconds 10
 
 The driver logs on, sends one MarketDataRequest, prints each
 MarketDataSnapshotFullRefresh, then logs out. Try `--symbols EURUSD,GBPUSD`
-on the venue and subscribe to either. The venue refuses orders politely
+on the venue and subscribe to either. `--seed` makes the price sequence
+reproducible: the same seed and the same number of ticks produce the same
+quotes. The venue refuses orders politely
 (`example.venue.trading_not_enabled`): it quotes, it does not trade.
+
+To simulate several clients, run multiple drivers. Give each one its own
+`--sender`: the venue rejects a duplicate logon for the same identity, by
+spec.
+
+```sh
+# terminal 2 and 3 — two independent clients, same venue
+python examples/driver.py --port 9876 --sender CLIENT1
+python examples/driver.py --port 9876 --sender CLIENT2
+```
 
 This is the first example that sends **application** messages, so it exercises
 `FIXServer.on_message`, repeating groups (`NoMDEntries`), and the same session

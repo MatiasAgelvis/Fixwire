@@ -1,9 +1,11 @@
 """Subscribe to the toy venue and print the quotes it publishes.
 
     python examples/driver.py --transport tcp --port 9876 --symbol EURUSD
+    python examples/driver.py --port 9876 --symbol EURUSD --sender CLIENT2
 
 Logs on, sends one MarketDataRequest, prints each snapshot until the time
-runs out (or Ctrl-C), then logs out.
+runs out (or Ctrl-C), then logs out. Give each concurrent instance its own
+``--sender``: the venue rejects a duplicate logon for the same identity.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     add_connection_args(parser)
     parser.add_argument("--symbol", default="EURUSD")
+    parser.add_argument("--sender", default="CLIENT")
+    parser.add_argument("--target", default="VENUE")
     parser.add_argument(
         "--seconds", type=float, default=5.0,
         help="How long to listen (default: 5)",
@@ -37,7 +41,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _print_snapshot(msg: FIXMessage) -> None:
+def _print_snapshot(sender: str, msg: FIXMessage) -> None:
     """Print a market data full refresh; ignore session traffic."""
     if msg.msg_type != MsgType.MARKET_DATA_SNAPSHOT_FULL_REFRESH:
         return
@@ -46,8 +50,9 @@ def _print_snapshot(msg: FIXMessage) -> None:
         for entry in msg.group(Tags.NO_MD_ENTRIES)
     }
     print(
-        f"{msg.get(Tags.SYMBOL)}  bid={entries.get('0', '-')}  "
-        f"ask={entries.get('1', '-')}  seq={msg.sequence}",
+        f"[{sender}] {msg.get(Tags.SYMBOL)}  "
+        f"bid={entries.get('0', '-')}  ask={entries.get('1', '-')}  "
+        f"seq={msg.sequence}",
         flush=True,
     )
 
@@ -57,9 +62,11 @@ async def main() -> None:
     configure_logging()
 
     session = FIXSession(
-        SessionConfig(sender_comp_id="CLIENT", target_comp_id="VENUE")
+        SessionConfig(
+            sender_comp_id=args.sender, target_comp_id=args.target
+        )
     )
-    session.on_message(_print_snapshot)
+    session.on_message(lambda msg: _print_snapshot(args.sender, msg))
     runner = FIXSessionRunner(session, initiator_transport(args))
 
     stop = asyncio.Event()

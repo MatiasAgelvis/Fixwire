@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import random
 import signal
 
 import structlog
@@ -120,7 +121,9 @@ class Venue:
             for subscriptions in self._subscriptions.values()
             for symbol in subscriptions
         }
-        for symbol in symbols:
+        # Sorted so the fan-out order is stable; with seeded walks the price
+        # sequence is reproducible across runs.
+        for symbol in sorted(symbols):
             self.walks[symbol].next_mid()
 
         sent = 0
@@ -150,6 +153,10 @@ def parse_args() -> argparse.Namespace:
         help="Maximum movement per tick (default: 0.0010)",
     )
     parser.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed the price walk so runs are reproducible",
+    )
+    parser.add_argument(
         "--interval", type=float, default=1.0,
         help="Seconds between updates (default: 1)",
     )
@@ -174,11 +181,18 @@ async def main() -> None:
     configure_logging()
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+
+    def price_walk(symbol: str) -> PriceWalk:
+        # Per-symbol RNG derived from the seed. ``random.Random`` hashes a
+        # string seed with sha512, so this is stable across processes.
+        rng = (
+            None if args.seed is None
+            else random.Random(f"{args.seed}:{symbol}")
+        )
+        return PriceWalk(price=args.price, step=args.step, rng=rng)
+
     venue = Venue(
-        {
-            symbol: PriceWalk(price=args.price, step=args.step)
-            for symbol in symbols
-        },
+        {symbol: price_walk(symbol) for symbol in symbols},
         update_interval=args.interval,
     )
     fix_server = FIXServer(
