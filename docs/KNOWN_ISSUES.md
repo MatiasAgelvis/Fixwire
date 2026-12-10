@@ -1,159 +1,130 @@
-# Known Issues & Improvements
+# Known Issues
 
-> **Methodology:** We follow TDD (Test-Driven Development). Write tests first, then implement.
-> See [SPEC.md - Testing Methodology](../SPEC.md#testing-methodology) for details.
+> **Scope.** This file records confirmed defects and documented limitations.
+> Planned or deferred work belongs in [TODO.md](../TODO.md); out-of-scope
+> domains are listed under [Non-goals](#non-goals). A FIXwire release must
+> have no open entries under [Bugs](#bugs).
 
-## Parser
+## Bugs
 
-### Malformed Message Handling
-- [ ] Messages with checksum field != 3 digits (e.g. `10=99\x01`, `10=9999\x01`)
-- [ ] Messages with non-numeric checksum (e.g. `10=abc\x01`)
-- [ ] Messages with missing SOH after checksum
-- [ ] Messages with extra bytes between fields
-- [ ] Messages with encoding errors (non-ASCII bytes)
-- [ ] Messages with zero-length fields (empty tag=value)
-- [ ] BodyLength mismatch (declared vs actual)
-- [ ] Messages with `=` in tag value (rare but possible)
-- [ ] Messages with leading/trailing whitespace in values
-- [ ] Messages with duplicate tags
+**None open.**
 
-### Checksum
-- [x] Validate checksum format (10=XXX<SOH>)
-- [x] Validate checksum value matches calculated
-- [ ] Handle truncated messages (incomplete checksum)
-- [ ] Handle corrupted `10=` prefix
-- [ ] Handle checksum > 255 (invalid range)
+The V1.0 sign-off criterion is that this section stays empty: anything that
+produces incorrect wire behavior, corrupts persisted state, or loses traffic
+belongs here until it is fixed.
 
-### Session Recovery
-- [ ] Send Reject (MsgType=3) for invalid messages
-- [x] Send ResendRequest (MsgType=2) for missed messages
-- [x] Handle GapFill (SequenceReset-GapFill)
-- [ ] Sequence number synchronization
+## Known limitations
 
-### Sequence Numbers
-- [ ] Gap detection and recovery
-- [ ] ResendRequest handling
-- [x] SequenceReset handling
+These are deliberate behavior or confirmed boundaries, not regressions. Each
+one is documented where it matters.
 
-## Session
+### Parser lexical edge cases
 
-### Connection Management
-- [ ] Reconnection with exponential backoff
-- [x] Heartbeat timeout detection
-- [x] Logon timeout handling
-- [x] Logout timeout handling
+The parser is strict about framing (BeginString, BodyLength, CheckSum,
+required tags, group counts) and lenient mode isolates a bad message. It does
+not rewrite lexical details inside a field:
 
-### Recovery
-- [ ] ResendRequest for missed messages
-- [ ] GapFill handling
-- [ ] Sequence number synchronization
-- [ ] Reconnect baseline silently skips unreceived messages
+- **Non-ASCII bytes** are decoded with replacement, so a value may contain
+  `U+FFFD` instead of the original byte.
+- **Duplicate tags** collapse to the last value; FIX has no per-tag
+  repetition outside groups, so this is not rejected.
+- **Empty values** (`tag=\x01`) are accepted as empty strings.
+- **Whitespace around a tag number** is accepted because `int()` tolerates
+  it; whitespace inside a value is preserved.
+- **A malformed checksum frame** (`10=` not followed by exactly three digits
+  and SOH) cannot be located, so the message never completes. Strict mode
+  eventually rejects it as oversized; lenient mode drops the buffered bytes.
+  A stream whose boundaries are unreadable cannot be resynchronised.
 
-  On reconnect the peer's Logon MsgSeqNum becomes our expected incoming
-  number (`_handle_logon`), so messages we never received — anywhere from
-  the last one we processed up to that number — are never requested. FIX
-  expects the receiver to compare and send a ResendRequest for the gap.
-  Belongs with the M5 resend path, where requesting and replaying exist.
+Groups are understood only for the five registered definitions
+(`NoRelatedSym`, `NoMDEntryTypes`, `NoMDEntries`, `NoMsgTypes`,
+`NoPartyIDs`). An unknown count tag stays flat rather than guessing instance
+boundaries.
 
-### Outbound
-- [ ] Losing the in-flight message on send failure
+### Session authentication
 
-  `_writer_loop` does `queue.get()` → `serialize()` → `transport.send()`.
-  If `send()` raises, the message is already out of the queue and is
-  dropped: its sequence number is consumed, nothing is recorded, and it is
-  not requeued. The peer sees a gap and asks for it; with no store we
-  answer with a GapFill, telling the peer the message never existed.
+Logon `Username`/`Password` (553/554) are not read from the configuration or
+validated. Admission is identity-based (CompIDs) plus TLS/mTLS. Put
+credential checks in an `on_message` handler or a Logon validator if a
+counterparty requires them.
 
-  Requeueing it is not a fix — if the send actually landed, requeueing
-  sends it twice. Resolve together with the M3 outbox: persist before the
-  wire, replay after logon, serve ResendRequest from the store.
+### Server-side reconnect
 
-## Transport
+An accepted session ends when its transport ends; the server does not
+automatically re-establish it. `FIXSessionRunner.reconnect()` implements
+retries with backoff and is used by client/driver code. A server that wants
+automatic recovery should drive it from its connection handler.
 
-### WebSocket
-- [ ] Handle partial frame delivery
-- [x] Handle binary vs text frames
-- [x] Connection keep-alive
+### Outbox retention
 
-### Error Handling
-- [ ] Network interruption recovery
-- [ ] DNS resolution failures
-- [ ] TLS handshake errors
+Retention is bounded by message count (`[storage] outbox_max_messages`), not
+by age. A busy session can retain a full day of traffic. Pruning is defined
+in [TODO.md](../TODO.md) and needs a storage-format decision.
 
-## Market
+### TLS and configuration reload
 
-### Matching Engine
-- [ ] Price-time priority ordering
-- [ ] Partial fill handling
-- [ ] Order cancellation
-- [ ] Order replacement
+Certificates and configuration are read at startup. Rotating a certificate
+or changing a key requires a restart; there is no hot reload.
 
-### Execution Reports
-- [ ] Generate unique ExecID
-- [ ] Track cumulative quantities
-- [ ] Calculate average price
+### In-memory defaults
 
-## Persistence
+Without `[storage]`, sequence numbers and the outbox live in memory. A
+restart begins at sequence 1, which the peer sees as a gap or a reset. This
+is a deliberate default for demos and tests, not a production mode.
 
-### Database
-- [ ] Connection pooling
-- [ ] Transaction isolation
-- [ ] Deadlock detection
-- [ ] Connection recovery
+### Backpressure is refusal, not waiting
 
-### Caching
-- [ ] Cache invalidation
-- [ ] Cache warming
-- [ ] Distributed caching
+`session.send()` raises `SessionQueueFullError` rather than blocking, so a
+slow transport cannot starve protocol traffic. The callback queue is fatal
+when full (`runner.callback_queue_full`): a handler that blocks is an
+application bug, and the session ends rather than silently falling behind.
 
-## Security
+### Horizontal scaling
 
-### Authentication
-- [ ] FIX session authentication
-- [ ] API key management
-- [ ] Token rotation
+One process per storage directory; the stores assume a single writer. There
+is no shared sequence store or distributed session registry, so two
+processes must not serve the same session identity or share a directory.
 
-### Authorization
-- [ ] Role-based access control
-- [ ] Permission management
-- [ ] Audit logging
+### Load and soak testing
 
-## Testing
+There is no sustained load/soak harness in CI. Unit-level chaos cases cover
+dropped connections and mid-message bytes, but throughput and long-run memory
+behavior are not certified.
 
-### Coverage
-- [ ] Unit test coverage > 90%
-- [ ] Integration test coverage
-- [ ] Load test scenarios
-- [ ] Chaos test scenarios
+## Resolved during V1.0
 
-### Quality
-- [ ] Static analysis (mypy, ruff)
-- [ ] Code review checklist
-- [ ] Documentation coverage
+Kept here so the old backlog is auditable. Each item names the proof.
 
-## Performance
+| Was | Now | Proof |
+|---|---|---|
+| Inbound sequence numbers were not verified | Verified before dispatch; gap → ResendRequest, too-low → Logout + ERROR | `tests/unit/core/test_session.py::TestFIXSessionIncomingSequence` |
+| A ResendRequest was answered with GapFill only | Real replay from a write-ahead outbox; admin/pruned/unreadable ranges are gap-filled | `tests/unit/core/test_resend.py` |
+| No reconnect | `FIXSessionRunner.reconnect()` with full-jitter exponential backoff, refusal rules, and give-up | `tests/unit/test_runner.py::TestFIXSessionRunnerReconnect` |
+| Reconnect silently skipped messages missed while down | Persisted baseline tracks the last delivered number; the Logon gap produces a ResendRequest | `tests/unit/core/test_reconnect_gap.py` |
+| A failed `transport.send` lost the message | `send()` persists the sequence and outbox copy before queueing; failure ends in ERROR, not a silent drop | `tests/unit/core/test_sequence_persistence.py` |
+| Sequence numbers restarted on restart | File-backed `SequenceStore`; `session.sequence_restored` | `tests/unit/core/test_sequence_persistence.py`, `tests/unit/persistence/test_file_sequence.py` |
+| No heartbeat timeout handling | Peer-liveness check and outbound idle heartbeat, driven by the runner | `tests/unit/core/test_session.py::TestFIXSessionHeartbeat*`, `tests/unit/test_runner.py::TestFIXSessionRunnerHeartbeat` |
+| Duplicate Logon could run two sessions for one identity | Second Logon is refused with a Logout; server registry keeps one owner | `tests/unit/test_server.py::TestFIXServerDuplicateLogon`, `tests/unit/core/test_session.py::TestFIXSessionDuplicateLogon` |
+| Invalid messages were not answered | Reject for missing/invalid fields and CompID mismatches | `tests/unit/core/test_inbound_validation.py` |
+| TLS/mTLS was not proven | Verification on by default; mTLS integration test | `tests/integration/test_tls.py`, `tests/unit/transport/test_tls.py` |
+| WebSocket text frames and failures were unhandled | Binary-only enforcement, connection errors, timeout, close and no-handler paths | `tests/unit/core/test_websocket.py`, `tests/unit/transport/test_websocket_paths.py` |
+| `fixwire serve` had no application hook | `[server] on_message` resolves at startup and is passed to `FIXServer` | `tests/unit/test_server.py::TestApplicationHook`, `tests/unit/test_cli.py::TestMessageHandlerWiring` |
+| Logging had no enforced taxonomy | Every event is catalogued and checked by test | `tests/unit/test_logging_taxonomy.py` |
 
-### Optimization
-- [ ] Message parsing benchmarks
-- [ ] Connection throughput tests
-- [ ] Memory usage profiling
-- [ ] CPU profiling
+## Non-goals
 
-### Scalability
-- [ ] Horizontal scaling
-- [ ] Load balancing
-- [ ] Rate limiting
+These are not defects and are not planned for the engine. See
+[design/boundaries.md](design/boundaries.md): a module that needs a domain
+noun (price, order book, instrument) is not core.
 
-## Documentation
+- Matching engine, order book, price-time priority, fills, settlement.
+- Generating execution reports as a venue; the engine carries them, it does
+  not decide them.
+- Market data feeds or a quote engine.
+- REST or HTTP application APIs.
+- Database, cache, or message-bus integrations.
+- Role-based access control, API-key management, token rotation.
+- Horizontal scaling, load balancing, geo-redundancy.
 
-### API
-- [ ] REST API documentation
-- [ ] WebSocket protocol documentation
-- [ ] FIX protocol mapping
-- [ ] Configuration reference
-
-### Operations
-- [ ] Deployment guide
-- [ ] Monitoring guide
-- [ ] Troubleshooting guide
-- [ ] Performance tuning guide
+`examples/toy_venue.py` is a demonstration of the application seam, not a
+product.
