@@ -28,7 +28,19 @@ data belong to the application; `examples/` shows the seam.
 
 ## Install
 
-FIXwire is not on PyPI yet. From a checkout:
+From PyPI:
+
+```sh
+pip install fixwire
+```
+
+Release candidates are pre-releases:
+
+```sh
+pip install --pre fixwire
+```
+
+From a checkout:
 
 ```sh
 git clone https://github.com/MatiasAgelvis/Fixwire.git
@@ -37,8 +49,8 @@ uv venv
 uv pip install -e ".[dev]"
 ```
 
-Requires Python 3.11+. For wheel installs, the container, TLS, and durable
-state, see [docs/INSTALL.md](docs/INSTALL.md).
+Requires Python 3.11+. For the container, TLS, and durable state, see
+[docs/INSTALL.md](docs/INSTALL.md).
 
 ## Quick start
 

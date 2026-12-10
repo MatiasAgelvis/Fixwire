@@ -8,7 +8,9 @@ import socket
 import sys
 from pathlib import Path
 
-from fixwire import cli
+import pytest
+
+from fixwire import __version__, cli
 from fixwire.cli import _shutdown, _start_health, _start_listener, main
 from fixwire.config import load_config
 from fixwire.core.outbox import DEFAULT_MAX_MESSAGES
@@ -75,6 +77,19 @@ def _config_with_handler(tmp_path: Path, spec: str) -> Path:
         )
     )
     return path
+
+
+class TestVersion:
+    """The first thing anyone types."""
+
+    def test_version_flag_prints_the_version(self, capsys):
+        # Act
+        with pytest.raises(SystemExit) as exit_info:
+            main(["--version"])
+
+        # Assert
+        assert exit_info.value.code == 0
+        assert f"fixwire {__version__}" in capsys.readouterr().out
 
 
 class TestMessageHandlerWiring:
