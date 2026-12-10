@@ -88,10 +88,32 @@ not know who it is cannot log on.
 |---|---|---|
 | `max_sessions` | `100` | Connections served at once |
 | `require_tls` | `true` | Refuse plaintext connections |
+| `on_message` | — | `module:callable` handler for application messages. Unset means the server is a session endpoint only. |
 
 `require_tls = true` with no `[transport.tls]` is a configuration error, not
 a runtime refusal: every connection would be rejected, and the operator
 should be told at startup.
+
+`on_message` names the function that receives inbound application messages.
+It is imported when the process starts, so a bad path or a non-callable stops
+startup with exit code 2 instead of failing later.
+
+```python
+# myapp/handlers.py
+async def on_message(session, msg):
+    if msg.msg_type == "D":  # NewOrderSingle
+        await session.send(...)
+```
+
+```toml
+[server]
+on_message = "myapp.handlers:on_message"
+```
+
+The handler is called with the live session and the message, so it can reply
+on the same connection. A synchronous handler is fine; a coroutine is awaited
+off the receive path. An exception in the handler is logged and does not end
+the session.
 
 ### `[health]`
 
@@ -142,6 +164,7 @@ heartbeat_interval = 30
 [server]
 max_sessions = 200
 require_tls = true
+on_message = "myapp.handlers:on_message"
 
 [transport.tls]
 ca_file = "/etc/fixwire/ca.pem"

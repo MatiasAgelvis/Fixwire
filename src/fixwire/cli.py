@@ -36,11 +36,12 @@ from fixwire.config import (
     build_storage,
     format_validation_error,
     load_config,
+    resolve_message_handler,
 )
 from fixwire.core.session import SessionRole
 from fixwire.health import HealthReport, HealthServer
 from fixwire.logging import configure_logging
-from fixwire.server import FIXServer
+from fixwire.server import FIXServer, MessageHandler
 from fixwire.transport import TcpServer, Transport
 from fixwire.transport.tls import TLSError, build_ssl_context
 from fixwire.transport.websocket import (
@@ -140,10 +141,20 @@ def main(argv: list[str] | None = None) -> int:
         max_bytes=config.log.max_bytes,
         backup_count=config.log.backup_count,
     )
+    try:
+        handler = (
+            resolve_message_handler(config.server.on_message)
+            if config.server.on_message is not None
+            else None
+        )
+    except ConfigError as error:
+        print(f"fixwire: {error}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+
     # Platforms without signal handlers land here instead of on the
     # graceful path; the listener and the server still stop.
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(_serve(config))
+        asyncio.run(_serve(config, handler))
     return EXIT_OK
 
 
@@ -229,6 +240,11 @@ def _resolved(config: AppConfig) -> dict[str, Any]:
             raise ConfigError(f"transport.tls: {error}") from error
         security = "tls"
 
+    if config.server.on_message is not None:
+        # Resolving here is the same preflight as the certificate check: a
+        # typo must fail ``check``, not the first order after startup.
+        resolve_message_handler(config.server.on_message)
+
     return {
         "transport": {
             **transport.model_dump(mode="json"),
@@ -253,12 +269,15 @@ def _resolved(config: AppConfig) -> dict[str, Any]:
     }
 
 
-async def _serve(config: AppConfig) -> None:
+async def _serve(
+    config: AppConfig, handler: MessageHandler | None = None
+) -> None:
     """Run the acceptor until a signal arrives."""
     storage = build_storage(config)
     fix_server = FIXServer(
         lambda: config.session_config(SessionRole.ACCEPTOR, storage=storage),
         config.server_config(),
+        on_message=handler,
     )
     listener = await _start_listener(config, fix_server.serve_connection)
     health = await _start_health(config, listener, fix_server)
@@ -280,12 +299,33 @@ async def _serve(config: AppConfig) -> None:
 
     await stop.wait()
     logger.info("cli.stopping")
-    # Probes go first: an orchestrator should stop routing before the
-    # listener drains.
+    await _shutdown(
+        health,
+        fix_server,
+        listener,
+        timeout=float(config.session.logout_timeout),
+    )
+
+
+async def _shutdown(
+    health: HealthServer | None,
+    fix_server: FIXServer,
+    listener: TcpServer | WebSocketServer,
+    *,
+    timeout: float,
+) -> None:
+    """Stop probes, then sessions, then the listener.
+
+    Probes go first: an orchestrator should stop routing before the listener
+    drains. Sessions go next, while the listener still holds their
+    transports, so each can send a Logout and wait for the reply. Stopping
+    the listener first would cancel the session handlers and skip the
+    graceful logout entirely.
+    """
     if health is not None:
         await health.stop()
+    await fix_server.stop(timeout=timeout)
     await listener.stop()
-    await fix_server.stop(timeout=float(config.session.logout_timeout))
 
 
 async def _start_listener(

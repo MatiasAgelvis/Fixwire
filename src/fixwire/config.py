@@ -15,12 +15,13 @@ dataclasses at the edge (``session_config``, ``server_config``,
 
 from __future__ import annotations
 
+import importlib
 import os
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import (
     BaseModel,
@@ -35,7 +36,7 @@ from fixwire.core.outbox import DEFAULT_MAX_MESSAGES, Outbox
 from fixwire.core.sequence import SequenceStore
 from fixwire.core.session import SessionConfig, SessionRole
 from fixwire.persistence import FileOutbox, FileSequenceStore
-from fixwire.server import ServerConfig
+from fixwire.server import MessageHandler, ServerConfig
 from fixwire.transport.tls import TLSConfig
 
 ENV_PREFIX = "FIXWIRE_"
@@ -129,6 +130,25 @@ class ServerSettings(BaseModel):
 
     max_sessions: int = Field(default=100, ge=1)
     require_tls: bool = True
+    # ``module:callable`` for application messages. Imported at startup so a
+    # typo fails the process, not the first order. See resolve_message_handler.
+    on_message: str | None = None
+
+    @field_validator("on_message")
+    @classmethod
+    def _handler_reference_is_well_formed(
+        cls, value: str | None
+    ) -> str | None:
+        """Check the ``module:callable`` shape; importability is checked later."""
+        if value is None:
+            return None
+        module, separator, attribute = value.partition(":")
+        if not separator or not module or not attribute:
+            raise ValueError(
+                "on_message must be 'module:callable', for example "
+                f"'myapp.handlers:on_message'; got {value!r}"
+            )
+        return value
 
 
 class HealthSettings(BaseModel):
@@ -249,6 +269,35 @@ class Storage:
 
     sequence_store: SequenceStore | None = None
     outbox: Outbox | None = None
+
+
+def resolve_message_handler(spec: str) -> MessageHandler:
+    """Resolve a ``module:callable`` reference into the application handler.
+
+    The import happens at startup, not on the first message: a typo or a
+    missing dependency must stop the process with a readable error rather
+    than surface later as a dropped order.
+
+    Raises:
+        ConfigError: The module cannot be imported, the attribute is missing,
+            or it is not callable.
+    """
+    module_name, _, attribute = spec.partition(":")
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as error:  # operator-facing: any failure is fatal
+        raise ConfigError(
+            f"server.on_message: cannot import {module_name!r}: {error}"
+        ) from error
+    handler = getattr(module, attribute, None)
+    if not hasattr(module, attribute):
+        raise ConfigError(
+            f"server.on_message: {module_name!r} has no attribute "
+            f"{attribute!r}"
+        )
+    if not callable(handler):
+        raise ConfigError(f"server.on_message: {spec!r} is not callable")
+    return cast(MessageHandler, handler)
 
 
 def build_storage(config: AppConfig) -> Storage:
