@@ -6,6 +6,16 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
+First stable release. It is `1.0.0rc2` plus the install-facing fixes:
+
+- `fixwire --version` reports the package version.
+- The README and install guide describe installation from PyPI.
+- The package is classified as `Production/Stable`.
+
+See [1.0.0rc1] and [1.0.0rc2] for the full change list.
+
 ## [1.0.0rc2] - 2026-12-10
 
 ### Fixed
