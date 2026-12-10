@@ -51,9 +51,9 @@ GET /health/ready  200  {"status": "ready", "listener": "tcp://0.0.0.0:9876",
 ```
 
 - `live` answers while the process runs and never consults session state.
-- `ready` follows the acceptor listener, so a shutting-down process reports
-  `503` while sessions finish logging out. Probes stop before sessions drain,
-  so an orchestrator stops routing first.
+- `ready` follows the acceptor listener: `503` when it is not running.
+  During shutdown the health listener closes first, so a probe can get
+  connection refused instead of `503`. Orchestrators treat both as not-ready.
 
 `fixwire healthcheck` probes `/health/ready` and exits `0` or `1`; it is for
 images without `curl`. The address comes from `[health]`; `--url` overrides
@@ -137,6 +137,9 @@ demo, and `check` rejects `require_tls = true` with no `[transport.tls]`.
    listener still holds their transports;
 3. the acceptor stops accepting and the listener closes;
 4. the process exits `0`.
+
+The probe listener closes first, so a probe during shutdown gets connection
+refused rather than `503`. Both mean not-ready.
 
 Sessions go before the listener on purpose. Stopping the listener first
 cancels the connection handlers, so a session would never get to send its

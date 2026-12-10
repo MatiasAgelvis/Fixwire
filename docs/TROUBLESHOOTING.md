@@ -103,7 +103,7 @@ silently dropping the message; the peer can request it on the next session.
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| `/health/ready` returns `503` | The listener is not running (starting or shutting down) | Read `listener_running` in the body; `live` stays `200` while the process runs |
+| `/health/ready` returns `503` or connection refused | The listener is not running, or shutdown closed the probe socket | `503` carries `listener_running`; during shutdown connection refused is expected and also means not-ready |
 | `fixwire healthcheck` exits `1` with "disabled" | `[health] enabled = false` | Enable health, or probe with `--url` |
 | Probe cannot connect from the orchestrator | `[health] host = "127.0.0.1"` only listens in the container | Set `host = "0.0.0.0"` and restrict the port with a network policy |
 | `healthcheck` probes the wrong address | `--config` not passed, or `0.0.0.0` used as a destination | The CLI translates a listen address to `127.0.0.1`; pass `--url` to override |

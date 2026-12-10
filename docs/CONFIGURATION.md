@@ -202,9 +202,9 @@ GET /health/ready  200  {"status": "ready", "listener": "tcp://0.0.0.0:9876",
 ```
 
 `live` answers while the process runs and never consults the session state.
-`ready` follows the acceptor listener, so a shutting-down process reports
-`503` while it finishes logging out — probes are stopped before the
-listener drains, so an orchestrator stops routing first.
+`ready` follows the acceptor listener: `503` when it is not running. During
+shutdown the probe listener closes first, so a probe can get connection
+refused instead of `503`; both mean not-ready.
 
 Any other path is `404`, any method other than `GET` is `405`, and a
 malformed request line is `400`. One request per connection, closed after

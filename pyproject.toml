@@ -56,7 +56,7 @@ packages = ["src/fixwire"]
 
 [tool.hatch.build.targets.sdist]
 # The QuickFIX/J harness is a manual test tool, not part of the package.
-exclude = ["interop"]
+exclude = ["interop", "scripts"]
 
 [tool.ruff]
 target-version = "py311"

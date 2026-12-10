@@ -8,11 +8,14 @@ All notable changes are recorded here. The format follows
 
 ## [1.0.0] - 2026-12-10
 
-First stable release. It is `1.0.0rc2` plus the install-facing fixes:
+First stable release. It is `1.0.0rc2` plus the release-hardening fixes:
 
 - `fixwire --version` reports the package version.
 - The README and install guide describe installation from PyPI.
 - The package is classified as `Production/Stable`.
+- Signature bundles use the modern Sigstore bundle format.
+- Distribution and image SBOMs list packages, not build file paths.
+- Operations documentation matches the shutdown probe behavior.
 
 See [1.0.0rc1] and [1.0.0rc2] for the full change list.
 
