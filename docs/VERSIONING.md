@@ -86,26 +86,44 @@ There is no silent removal of a public surface.
   python -c "import fixwire; print(fixwire.__version__)"
   ```
 
-- A release is tagged `vMAJOR.MINOR.PATCH` (for example `v1.0.0`), annotated
-  and signed once release signing exists. Tags are immutable: a bad tag is
-  superseded, never silently moved.
+- A release is tagged `vMAJOR.MINOR.PATCH` (for example `v1.0.0`), annotated.
+  The release workflow signs the artifacts with cosign keyless; signing the
+  git tag itself is optional. Tags are immutable: a bad tag is superseded,
+  never silently moved.
 - Milestone tags (`M0`–`M6`) are a separate, development-facing scheme; see
   [MILESTONE_TAGGING.md](MILESTONE_TAGGING.md). M7 and `v1.0.0` may point at
   the same commit.
-- Container tags are pinned: `1.0.0`, `1.0`, and the architecture-specific
-  forms. There is no `latest` tag; releases are immutable and multi-arch.
+- Container tags are pinned: `1.0.0`, and `1.0` only for a final release.
+  There is no `latest` tag; releases are immutable and multi-arch.
 - The changelog moves `[Unreleased]` to the new version on the release commit;
   the next development cycle opens a fresh `[Unreleased]`.
 
-Release checklist (the short form):
+### How a release is cut
 
-1. Bump both version fields; move the changelog section; update
-   `MILESTONES.md` and the milestone tag table.
-2. Run the full suite on 3.11 and 3.12; `ruff`, `mypy`, and the coverage
-   gate must be clean.
-3. Build the wheel and sdist, the multi-arch image, the SBOM, and the
-   signatures; publish them with checksums.
-4. Tag the release commit, push the tag, and verify the remote has it.
+Releases are tag-driven. `.github/workflows/release.yml` runs on any `v*`
+tag and:
+
+1. verifies the tag matches both `pyproject.toml` and `fixwire.__version__`;
+2. builds the wheel and sdist, installs the wheel in a clean environment, and
+   generates the distribution SBOM;
+3. publishes to PyPI through Trusted Publishing (`environment: pypi`);
+4. builds and pushes the multi-arch image to GHCR (`1.0.0`; `1.0` only for a
+   final release — never `latest`);
+5. signs the image digest and the wheel/sdist with cosign keyless, and
+   attests the image SBOM;
+6. creates the GitHub release with the artifacts, checksums, SBOMs,
+   signatures, and the image digest.
+
+Before the first run, configure a PyPI Trusted Publisher for this repository,
+workflow `release.yml`, and environment `pypi`.
+
+### Release candidates
+
+Cut an RC before `1.0.0`: set both version fields to `1.0.0rc1`, tag
+`v1.0.0rc1`, and publish. PyPI treats it as a pre-release; the image tag is
+`1.0.0rc1` only (no `1.0`). Fix and cut `rc2` if needed — PyPI versions are
+immutable. Only after the RC passes the
+[release checklist](RELEASE_CHECKLIST.md) does `1.0.0` get tagged.
 
 ## Migration notes
 
