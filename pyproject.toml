@@ -1,6 +1,6 @@
 [project]
 name = "fixwire"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "FIX 4.4 Protocol Engine"
 readme = "README.md"
 requires-python = ">=3.11"

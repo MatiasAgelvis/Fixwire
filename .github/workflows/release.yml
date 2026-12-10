@@ -200,4 +200,6 @@ jobs:
           if [[ "$version" =~ [a-zA-Z] ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" "${args[@]}" dist/* meta/*
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            dist/* meta/*

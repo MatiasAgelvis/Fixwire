@@ -6,6 +6,13 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0rc2] - 2026-12-10
+
+### Fixed
+
+- The release job now passes `--repo` to `gh release create`, so the GitHub
+  release is created without a git checkout in the publishing job.
+
 ## [1.0.0rc1] - 2026-12-10
 
 ### Added
