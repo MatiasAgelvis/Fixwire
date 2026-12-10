@@ -87,6 +87,7 @@ jobs:
           uv venv /tmp/wheel-smoke
           uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
           /tmp/wheel-smoke/bin/fixwire --help
+          /tmp/wheel-smoke/bin/fixwire --version
       - name: Install Syft
         uses: anchore/sbom-action/download-syft@v0
         id: syft
@@ -94,6 +95,8 @@ jobs:
         run: >-
           ${{ steps.syft.outputs.cmd }} scan /tmp/wheel-smoke
           -o cyclonedx-json=fixwire.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire.cdx.json
       - name: Validate the distribution SBOM
         run: python3 -c "import json; json.load(open('fixwire.cdx.json'))"
       - uses: actions/upload-artifact@v4
@@ -145,6 +148,8 @@ jobs:
         run: >-
           ${{ steps.syft.outputs.cmd }} scan docker:fixwire:ci
           -o cyclonedx-json=fixwire-image.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire-image.cdx.json
       - name: Validate the image SBOM
         run: python3 -c "import json; json.load(open('fixwire-image.cdx.json'))"
       - uses: actions/upload-artifact@v4

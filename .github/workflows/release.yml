@@ -37,6 +37,7 @@ jobs:
           uv venv /tmp/release-smoke
           uv pip install --python /tmp/release-smoke/bin/python dist/*.whl
           /tmp/release-smoke/bin/fixwire --help >/dev/null
+          /tmp/release-smoke/bin/fixwire --version
       - name: Install Syft
         uses: anchore/sbom-action/download-syft@v0
         id: syft
@@ -44,6 +45,8 @@ jobs:
         run: >-
           ${{ steps.syft.outputs.cmd }} scan /tmp/release-smoke
           -o cyclonedx-json=fixwire.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire.cdx.json
       - name: Generate checksums
         run: |
           cd dist
@@ -139,8 +142,12 @@ jobs:
           ${{ steps.syft.outputs.cmd }} scan
           docker:${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
           -o cyclonedx-json=fixwire-image.cdx.json
+      - name: Keep only package components
+        run: python3 scripts/filter_sbom.py fixwire-image.cdx.json
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.5.2'
       - name: Sign the image digest
         run: >-
           cosign sign --yes
@@ -186,10 +193,18 @@ jobs:
           path: meta
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.5.2'
       - name: Sign the distribution blobs
         run: |
           for file in dist/*; do
-            cosign sign-blob --yes "$file" --bundle "${file}.sigstore.json"
+            cosign sign-blob --yes --new-bundle-format \
+              "$file" --bundle "${file}.sigstore.json"
+          done
+      - name: Validate the signature bundles
+        run: |
+          for bundle in dist/*.sigstore.json; do
+            python3 -c "import json,sys; data=json.load(open(sys.argv[1])); assert data.get('mediaType') and data.get('verificationMaterial'), sys.argv[1]" "$bundle"
           done
       - name: Create the GitHub release
         env:
