@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- build ---------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS build
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS build
 
 WORKDIR /src
 COPY pyproject.toml README.md ./
@@ -13,7 +13,7 @@ COPY src ./src
 RUN uv pip install --target /opt/fixwire .
 
 # --- runtime -------------------------------------------------------------
-FROM gcr.io/distroless/python3-debian12:nonroot
+FROM gcr.io/distroless/python3-debian13:nonroot
 
 COPY --from=build /opt/fixwire /opt/fixwire
 ENV PYTHONPATH=/opt/fixwire
