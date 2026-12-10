@@ -69,7 +69,7 @@ connection is refused by design.
 | `session.duplicate_ignored` | A `PossDupFlag=Y` message at or below what was delivered | Benign; it was already handled |
 | `session.replay_delivered` (debug) | A requested replay was handed to the application | Expected during gap recovery |
 | Restart begins at sequence 1 | `[storage]` is unset, so state is in memory | Configure `sequence_dir`; `session.sequence_restored` confirms adoption |
-| Gap after reconnect, no request | Pre-fix behavior; missed messages were skipped | Fixed: a persisted baseline now produces `session.sequence_gap` and a ResendRequest on Logon |
+| Reconnect skips the missed range | A pre-1.0 bug: the peer's Logon sequence overwrote the baseline | Upgrade; 1.0 persists the delivered baseline and requests the gap on Logon |
 | Peer asks for a message we cannot produce | It was pruned from the outbox | Increase `[storage] outbox_max_messages`; the range is answered with a GapFill |
 
 Never delete a `sequence_dir` to "fix" a low sequence while the peer still
@@ -86,9 +86,9 @@ process per directory.
 | Application messages never reach your code | No `[server] on_message`, or the handler filters everything | Set the key; the handler sees session-level messages too, so filter by `MsgType` |
 | Messages parse but fields are wrong | Duplicate tags (last wins) or non-ASCII bytes replaced | See the parser limitations in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 
-The writer persists a message and its sequence number before it touches the
-wire. If a send fails, the session ends in `ERROR` rather than silently
-dropping the message; the peer can request it on the next session.
+A message and its sequence number are persisted before it is queued for
+the writer. If a send fails, the session ends in `ERROR` rather than
+silently dropping the message; the peer can request it on the next session.
 
 ## Shutdown
 
