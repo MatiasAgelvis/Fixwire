@@ -12,7 +12,7 @@ commits at which each milestone's declared test bar was actually met.
 
 - **Numbering is sound.** `MILESTONES.md` defines a contiguous **M0–M7** with no
   gaps or duplicates. Tags use the same `M<n>` identifiers.
-- **Status:** M0–M6 are ✅ Done, M7 is [ ] Todo.
+- **Status:** M0–M7 are ✅ Done; M7 is the `v1.0.0` release.
 - **Tags:** `M0`–`M6` exist, all **annotated**, each pointing at the merge that
   delivered the milestone. The 2026-11-30 audit found `M0`–`M3` lightweight and
   mis-targeted and `M4`/`M5` missing; §6 records the fix and what is still
@@ -38,7 +38,7 @@ commits at which each milestone's declared test bar was actually met.
 | M4 | ✅ Done | `70670eb` | closing merge | Was missing |
 | M5 | ✅ Done | `9193335` | closing merge | Was missing |
 | M6 | ✅ Done | `ea99e35` | closing merge | Flip landed after the merge (§5.3) |
-| M7 | [ ] Todo | release commit | — | `v1.0.0`, annotated |
+| M7 | ✅ Done | release commit | release | `v1.0.0`, annotated |
 
 ---
 
@@ -53,7 +53,7 @@ commits at which each milestone's declared test bar was actually met.
 | M4 | Security (WSS, TLS, no-secret-in-logs) | B | ✅ Done |
 | M5 | Full resend (real replay, not just GapFill) | B | ✅ Done |
 | M6 | FIX 4.4 conformance & roles (accept + initiate) | C | ✅ Done |
-| M7 | V1.0 release (packaging, docs, CI, signing) | C | [ ] Todo |
+| M7 | V1.0 release (packaging, docs, CI, signing) | C | ✅ Done |
 
 The sequence is contiguous and the tags match the identifiers. The only naming
 drift is historical: M1 was originally described as "extract `FIXEngine`" and

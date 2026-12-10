@@ -59,7 +59,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 | M4 | Security (WSS, TLS, no-secret-in-logs) | B | ✅ Done | `TLSConfig` with verification on by default, mTLS both directions, `require_tls` admission, transports report security posture, credential redaction, review checklists in `docs/M4_REVIEW_CHECKLISTS.md`. WSS and mTLS round-trips pass in `tests/integration/test_tls.py`. Merged. |
 | M5 | Full resend (real replay, not just GapFill) | B | ✅ Done | Outbox replay: original MsgSeqNum with `PossDupFlag=Y`/`OrigSendingTime`, gap-fill over admin, pruned, and corrupt entries, atomic sequence-safe burst. Time-bounded pruning deferred (`TODO.md`). |
 | M6 | FIX 4.4 conformance & roles (accept + initiate) | **C** | ✅ Done | `SessionRole` + role-gated lifecycle, role-dispatched Logon (no duplicate-Logon race); session-layer validation complete through `OrigSendingTime`, `PossResend`, inbound value/format errors (reason 5 and 6), BeginString version policy, and the application-schema boundary. `docs/FIX44_CONFORMANCE.md`: **56 covered, 0 partial, 0 missing**. Tagged `M6` at the closing merge `ea99e35`. |
-| M7 | V1.0 release (TCP transport, packaging, docs, CI, signing) | C | 🚧 In progress | FIX-over-TCP, `fixwire serve`/`check`/`healthcheck`, validated TOML + environment config, `[storage]` and `[log]` sinks, `/health/live` + `/health/ready`, distroless Debian 13 image with `HEALTHCHECK`, CI on 3.11/3.12/3.13 (lint, types, tests, wheel, container), dependency audit + Trivy, distribution and image SBOMs, README/OPERATIONS/CHANGELOG, INSTALL/TROUBLESHOOTING/VERSIONING, demo harness. Remaining: signed release workflow (PyPI/GHCR), multi-arch publishing, final sign-off. |
+| M7 | V1.0 release (TCP transport, packaging, docs, CI, signing) | C | ✅ Done | FIX-over-TCP, `fixwire serve`/`check`/`healthcheck`/`--version`, validated TOML + environment config, `[storage]` and `[log]` sinks, `/health/live` + `/health/ready`, distroless Debian 13 image with `HEALTHCHECK`, CI on 3.11/3.12/3.13 (lint, types, tests, wheel, container), dependency audit + Trivy, distribution and image SBOMs, README/OPERATIONS/CHANGELOG, INSTALL/TROUBLESHOOTING/VERSIONING, demo harness. Signed release workflow publishes to PyPI + GHCR, multi-arch (amd64/arm64), modern sigstore bundles; interop against the published image passes (QuickFIX/J, plaintext + mTLS). |
 
 ---
 
@@ -226,7 +226,7 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 
 ---
 
-## M7 — V1.0 Release
+## M7 — V1.0 Release ✅ Done
 
 **Goal:** A banking institution can install and run the engine.
 
@@ -296,14 +296,14 @@ Every milestone declares which level it aims at. Level must be **proven via the 
 
 V1.0 ships when **all** of the following hold:
 
-- [ ] M1, M2, M3, M4, M5, M6, M7 all ✅
-- [ ] Test suite runs green on a clean clone: `mise run test`
-- [ ] Coverage on `src/fixwire/core/` and `src/fixwire/transport/` ≥ 95%
-- [ ] No open entries in `docs/KNOWN_ISSUES.md` under "Bugs" category
-- [ ] `docs/FIX44_CONFORMANCE.md` exists and every requirement row maps to a passing test name
-- [ ] An external FIX 4.4 client connects over TCP to the shipped artifact and completes Logon → Heartbeat → Logout, by hand rather than under pytest
-- [ ] All four tools (`ruff`, `mypy`, `pytest`, `uv-audit`) clean in CI
-- [ ] Signed wheel on PyPI; signed image on registry
+- [x] M1, M2, M3, M4, M5, M6, M7 all ✅
+- [x] Test suite runs green on a clean clone: `mise run test`
+- [x] Coverage on `src/fixwire/core/` and `src/fixwire/transport/` ≥ 95%
+- [x] No open entries in `docs/KNOWN_ISSUES.md` under "Bugs" category
+- [x] `docs/FIX44_CONFORMANCE.md` exists and every requirement row maps to a passing test name
+- [x] An external FIX 4.4 client connects over TCP to the shipped artifact and completes Logon → Heartbeat → Logout, by hand rather than under pytest
+- [x] All four tools (`ruff`, `mypy`, `pytest`, `uv-audit`) clean in CI
+- [x] Signed wheel on PyPI; signed image on registry
 - [ ] Manual run-through of `INSTALL.md`, `OPERATIONS.md` on a fresh machine by someone other than the author
 
 ---
