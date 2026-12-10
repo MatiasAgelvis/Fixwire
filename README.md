@@ -144,6 +144,11 @@ mise run lint
 mise run typecheck
 ```
 
+To check interoperability against a third-party engine, run
+`./interop/run.sh` (plaintext) or `./interop/run.sh tls`; it builds a small
+QuickFIX/J initiator and asserts Logon → Heartbeat → Logout on both sides.
+See [interop/README.md](interop/README.md).
+
 The suite runs on Python 3.11, 3.12, and 3.13; CI also builds the wheel and
 the container. See [MILESTONES.md](MILESTONES.md) for delivery status and
 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for known limitations.
@@ -158,6 +163,8 @@ the container. See [MILESTONES.md](MILESTONES.md) for delivery status and
 - [Versioning](docs/VERSIONING.md)
 - [FIX 4.4 conformance](docs/FIX44_CONFORMANCE.md)
 - [Known issues](docs/KNOWN_ISSUES.md)
+- [Release checklist](docs/RELEASE_CHECKLIST.md)
+- [Interop harness](interop/README.md)
 - [Boundaries](docs/design/boundaries.md)
 
 ## License
