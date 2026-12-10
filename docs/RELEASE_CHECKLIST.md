@@ -20,9 +20,24 @@ and sign. Keep it current on the release branch.
 - [ ] Fresh machine: follow [INSTALL.md](INSTALL.md) end to end
 - [ ] Fresh machine: follow [OPERATIONS.md](OPERATIONS.md) — logging, storage,
       probes, shutdown
-- [ ] Install the published wheel from PyPI in a clean virtualenv
-- [ ] Pull the published image by digest and verify its signature and SBOM
+
+## Release candidate
+
+- [ ] Both version fields are `1.0.0rc1`; the changelog section is moved
+- [ ] Tag `v1.0.0rc1` on `release/1.0.0`; the release workflow is green
+- [ ] `pip install --pre fixwire==1.0.0rc1` works in a clean virtualenv
+- [ ] `sha256sum -c SHA256SUMS` passes
+- [ ] `cosign verify`, `verify-attestation`, and `verify-blob` pass (commands
+      in [INSTALL.md](INSTALL.md#verifying-a-release))
+- [ ] Pull the image by digest and run it with the example configuration
 - [ ] Repeat the interop runs against the **published** wheel and image
+
+## Final release
+
+- [ ] Set both version fields to `1.0.0`; move the changelog section
+- [ ] Merge `develop` to `main`; tag `v1.0.0` (and `M7`)
+- [ ] The release workflow publishes PyPI and GHCR and creates the release
+- [ ] Verify the published wheel, image digest, signatures, and SBOMs again
 
 ## Recorded development runs
 

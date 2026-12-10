@@ -232,16 +232,42 @@ how to probe from outside the container:
 
 ## Verifying a release
 
-A release will publish a wheel, an sdist, `SHA256SUMS`, two CycloneDX
-SBOMs (`fixwire.cdx.json` for the distribution and `fixwire-image.cdx.json`
-for the image), and Sigstore signatures. The image SBOM will also be
-attached to the published digest, not just the GitHub release.
+A release publishes the wheel, the sdist, `SHA256SUMS`, two CycloneDX SBOMs
+(`fixwire.cdx.json` for the distribution and `fixwire-image.cdx.json` for the
+image), Sigstore bundles for the distribution files, and the image reference
+in `IMAGE`. The image SBOM is also attached to the published digest.
 
-There is no signed release yet. This section will carry the
-`cosign verify` / `cosign verify-blob` / `cosign verify-attestation`
-commands with the first release, and `sha256sum -c SHA256SUMS` will already
-work then. Until then, a wheel built locally can be installed from `dist/`
-and its checksum recorded by hand.
+`<version>` below is the package version without the leading `v`, for
+example `1.0.0` or `1.0.0rc1`.
+
+```sh
+sha256sum -c SHA256SUMS
+
+cosign verify ghcr.io/matiasagelvis/fixwire:<version> \
+  --certificate-identity-regexp \
+    'https://github.com/MatiasAgelvis/Fixwire/.github/workflows/release.yml@refs/tags/v<version>' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+cosign verify-attestation --type cyclonedx \
+  --certificate-identity-regexp \
+    'https://github.com/MatiasAgelvis/Fixwire/.github/workflows/release.yml@refs/tags/v<version>' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/matiasagelvis/fixwire:<version>
+
+cosign verify-blob \
+  --bundle fixwire-<version>-py3-none-any.whl.sigstore.json \
+  --certificate-identity-regexp \
+    'https://github.com/MatiasAgelvis/Fixwire/.github/workflows/release.yml@refs/tags/v<version>' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  fixwire-<version>-py3-none-any.whl
+```
+
+The identity regex must match the tag exactly; a signature produced by a
+different tag fails verification by design. If the GHCR package is private,
+run `docker login ghcr.io` first (cosign reads the Docker credentials); make
+the package public if anonymous pull and verification are required. Until
+the first signed release, a wheel built locally can be installed from
+`dist/`.
 
 ## Uninstall
 
