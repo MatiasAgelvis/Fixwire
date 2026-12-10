@@ -1,7 +1,18 @@
 # Live examples
 
-Two scripts that put a real FIX session on a real socket, so you can watch
-the engine work without writing code.
+A set of scripts that put a real FIX session on a real socket, so you can
+watch the engine work without writing code.
+
+## One command
+
+```sh
+python examples/demo.py
+```
+
+Starts the toy venue on a free port, runs two clients against it, prints the
+quotes they receive, and tears everything down. `--clients 1`,
+`--seconds 10`, `--seed 7`, and `--verbose` are available; `mise run demo`
+does the same through the project tasks.
 
 ## Run it
 
