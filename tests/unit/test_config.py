@@ -4,11 +4,17 @@ The point of these tests is that an operator can be told *which key* is wrong
 before the process binds a socket, so most of them assert on the message.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
 
-from fixwire.config import ConfigError, build_storage, load_config
+from fixwire.config import (
+    ConfigError,
+    build_storage,
+    load_config,
+    resolve_message_handler,
+)
 from fixwire.core.factory import FIXMessageFactory
 from fixwire.core.outbox import InMemoryOutbox
 from fixwire.core.sequence import InMemorySequenceStore
@@ -65,6 +71,20 @@ def _write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "fixwire.toml"
     path.write_text(text)
     return path
+
+
+@pytest.fixture
+def handler_module(tmp_path, monkeypatch):
+    """Write an importable module into a temp package and import it by name."""
+
+    def _write_module(name: str, body: str) -> str:
+        (tmp_path / f"{name}.py").write_text(body)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        # A previous test may have imported a same-named module; start clean.
+        monkeypatch.delitem(sys.modules, name, raising=False)
+        return name
+
+    return _write_module
 
 
 class TestLoadConfig:
@@ -418,6 +438,64 @@ outbox_dir = "{tmp_path / 'outbox'}"
         records = await restarted.outbox.get_records(("SERVER", "CLIENT"), 1)
         assert [seq for seq, _ in records] == [1]
         assert b"35=0" in records[0][1]
+
+
+class TestMessageHandlerResolution:
+    """``[server] on_message`` is resolved at startup, not per message."""
+
+    def test_a_module_reference_resolves_to_the_callable(self, handler_module):
+        """A well-formed reference yields the function itself."""
+        # Arrange
+        module = handler_module(
+            "ok_handlers",
+            "async def on_message(session, msg):\n    return None\n",
+        )
+
+        # Act
+        handler = resolve_message_handler(f"{module}:on_message")
+
+        # Assert
+        assert callable(handler)
+        assert handler.__name__ == "on_message"
+
+    def test_a_missing_module_is_a_configuration_error(self):
+        """The operator is told what could not be imported."""
+        with pytest.raises(ConfigError, match="cannot import"):
+            resolve_message_handler("no_such_module_for_fixwire:on_message")
+
+    def test_a_missing_attribute_is_a_configuration_error(
+        self, handler_module
+    ):
+        module = handler_module("attr_handlers", "x = 1\n")
+
+        with pytest.raises(ConfigError, match="no attribute"):
+            resolve_message_handler(f"{module}:on_message")
+
+    def test_a_non_callable_attribute_is_refused(self, handler_module):
+        """Pointing at a constant would fail only when the first order came."""
+        module = handler_module("value_handlers", "on_message = 'nope'\n")
+
+        with pytest.raises(ConfigError, match="not callable"):
+            resolve_message_handler(f"{module}:on_message")
+
+    def test_a_malformed_reference_is_refused_at_load(self, tmp_path):
+        """The shape is checked before any import is attempted."""
+        text = PLAINTEXT.replace(
+            "require_tls = false",
+            'require_tls = false\non_message = "missing-the-colon"',
+        )
+
+        with pytest.raises(ConfigError, match="on_message"):
+            load_config(_write(tmp_path, text), environ={})
+
+    def test_the_reference_can_come_from_the_environment(self, tmp_path):
+        """Every key is reachable without editing the file."""
+        config = load_config(
+            _write(tmp_path, PLAINTEXT),
+            environ={"FIXWIRE_SERVER__ON_MESSAGE": "mod:handler"},
+        )
+
+        assert config.server.on_message == "mod:handler"
 
 
 class TestLogSettings:

@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import sys
 from pathlib import Path
 
-from fixwire.cli import _start_health, _start_listener, main
+from fixwire import cli
+from fixwire.cli import _shutdown, _start_health, _start_listener, main
 from fixwire.config import load_config
 from fixwire.core.outbox import DEFAULT_MAX_MESSAGES
 from fixwire.core.session import SessionRole
@@ -21,6 +23,16 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def _write_handler(tmp_path: Path, monkeypatch, name: str = "cli_handlers") -> str:
+    """Write an importable module and return its ``module:callable`` spec."""
+    (tmp_path / f"{name}.py").write_text(
+        "async def on_message(session, msg):\n    return None\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    return f"{name}:on_message"
 
 
 def _config(
@@ -51,6 +63,172 @@ require_tls = false
 
 async def _noop(transport: Transport) -> None:
     return None
+
+
+def _config_with_handler(tmp_path: Path, spec: str) -> Path:
+    """The standard plaintext config, plus one ``on_message`` reference."""
+    path = _config(tmp_path)
+    path.write_text(
+        path.read_text().replace(
+            "require_tls = false",
+            f'require_tls = false\non_message = "{spec}"',
+        )
+    )
+    return path
+
+
+class TestMessageHandlerWiring:
+    """``[server] on_message`` reaches ``FIXServer`` or stops startup."""
+
+    def test_check_validates_and_reports_the_handler(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """``check`` is the preflight: a bad handler must fail here too."""
+        # Arrange
+        spec = _write_handler(tmp_path, monkeypatch)
+        path = _config_with_handler(tmp_path, spec)
+
+        # Act
+        code = main(["check", "--config", str(path)])
+
+        # Assert
+        assert code == 0
+        output = json.loads(capsys.readouterr().out)
+        assert output["server"]["on_message"] == spec
+
+    def test_check_refuses_an_unimportable_handler(
+        self, tmp_path, capsys
+    ):
+        # Arrange
+        path = _config_with_handler(
+            tmp_path, "no_such_module_for_fixwire:on_message"
+        )
+
+        # Act
+        code = main(["check", "--config", str(path)])
+
+        # Assert
+        assert code == 2
+        assert "cannot import" in capsys.readouterr().err
+
+    def test_serve_passes_the_resolved_handler(
+        self, tmp_path, monkeypatch
+    ):
+        """The CLI hands the server the function, not the string."""
+        # Arrange
+        spec = _write_handler(tmp_path, monkeypatch)
+        path = _config_with_handler(tmp_path, spec)
+        captured: dict[str, object] = {}
+
+        async def fake_serve(config, handler=None):
+            captured["handler"] = handler
+
+        monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
+        monkeypatch.setattr(cli, "_serve", fake_serve)
+
+        # Act
+        code = main(["serve", "--config", str(path)])
+
+        # Assert
+        assert code == 0
+        handler = captured["handler"]
+        assert callable(handler)
+        assert handler.__name__ == "on_message"
+
+    def test_serve_without_a_handler_stays_a_session_endpoint(
+        self, tmp_path, monkeypatch
+    ):
+        """Unset means no hook, not a startup failure."""
+        # Arrange
+        captured: dict[str, object] = {}
+
+        async def fake_serve(config, handler=None):
+            captured["handler"] = handler
+
+        monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
+        monkeypatch.setattr(cli, "_serve", fake_serve)
+
+        # Act
+        code = main(["serve", "--config", str(_config(tmp_path))])
+
+        # Assert
+        assert code == 0
+        assert captured["handler"] is None
+
+    def test_serve_refuses_an_unimportable_handler_before_listening(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Arrange
+        path = _config_with_handler(
+            tmp_path, "no_such_module_for_fixwire:on_message"
+        )
+
+        async def must_not_run(config, handler=None):
+            raise AssertionError("serve started despite a bad handler")
+
+        monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
+        monkeypatch.setattr(cli, "_serve", must_not_run)
+
+        # Act
+        code = main(["serve", "--config", str(path)])
+
+        # Assert
+        assert code == 2
+        assert "cannot import" in capsys.readouterr().err
+
+
+class TestShutdownOrder:
+    """A session must be able to log out before its listener goes away."""
+
+    async def test_sessions_drain_before_the_listener_stops(self):
+        # Arrange
+        events: list[object] = []
+
+        class _Health:
+            async def stop(self) -> None:
+                events.append("health")
+
+        class _Server:
+            async def stop(self, timeout: float | None = None) -> None:
+                events.append(("sessions", timeout))
+
+        class _Listener:
+            async def stop(self) -> None:
+                events.append("listener")
+
+        # Act
+        await _shutdown(
+            _Health(),  # type: ignore[arg-type]
+            _Server(),  # type: ignore[arg-type]
+            _Listener(),  # type: ignore[arg-type]
+            timeout=7.0,
+        )
+
+        # Assert
+        assert events == ["health", ("sessions", 7.0), "listener"]
+
+    async def test_a_disabled_health_endpoint_is_skipped(self):
+        # Arrange
+        events: list[str] = []
+
+        class _Server:
+            async def stop(self, timeout: float | None = None) -> None:
+                events.append("sessions")
+
+        class _Listener:
+            async def stop(self) -> None:
+                events.append("listener")
+
+        # Act
+        await _shutdown(
+            None,
+            _Server(),  # type: ignore[arg-type]
+            _Listener(),  # type: ignore[arg-type]
+            timeout=1.0,
+        )
+
+        # Assert
+        assert events == ["sessions", "listener"]
 
 
 class TestCheck:
