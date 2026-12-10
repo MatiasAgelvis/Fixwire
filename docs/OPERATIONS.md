@@ -4,7 +4,8 @@ Running FIXwire in production: configuration, probes, logging, durable state,
 TLS, shutdown, and the failure modes an operator should recognise.
 
 Configuration reference: [CONFIGURATION.md](CONFIGURATION.md). Event taxonomy:
-[AUDIT_LOGGING.md](AUDIT_LOGGING.md).
+[AUDIT_LOGGING.md](AUDIT_LOGGING.md). Installation: [INSTALL.md](INSTALL.md).
+Failure diagnosis: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Process model
 
@@ -51,8 +52,8 @@ GET /health/ready  200  {"status": "ready", "listener": "tcp://0.0.0.0:9876",
 
 - `live` answers while the process runs and never consults session state.
 - `ready` follows the acceptor listener, so a shutting-down process reports
-  `503` while sessions finish logging out. Probes stop before the listener
-  drains, so an orchestrator stops routing first.
+  `503` while sessions finish logging out. Probes stop before sessions drain,
+  so an orchestrator stops routing first.
 
 `fixwire healthcheck` probes `/health/ready` and exits `0` or `1`; it is for
 images without `curl`. The address comes from `[health]`; `--url` overrides
@@ -132,13 +133,16 @@ demo, and `check` rejects `require_tls = true` with no `[transport.tls]`.
 `SIGINT` or `SIGTERM` starts a graceful stop:
 
 1. the health listener stops, so orchestrators stop routing;
-2. the acceptor stops accepting;
-3. sessions log out, bounded by `[session] logout_timeout`;
+2. sessions log out, bounded by `[session] logout_timeout`, while the
+   listener still holds their transports;
+3. the acceptor stops accepting and the listener closes;
 4. the process exits `0`.
 
-Shutdown is best-effort: a peer that never answers the Logout is forced to
-`DISCONNECTED` after the timeout. Keep `logout_timeout` comfortably below the
-orchestrator's kill grace period.
+Sessions go before the listener on purpose. Stopping the listener first
+cancels the connection handlers, so a session would never get to send its
+Logout. Shutdown is still best-effort: a peer that never answers the Logout
+is forced to `DISCONNECTED` after the timeout. Keep `logout_timeout`
+comfortably below the orchestrator's kill grace period.
 
 ## Backpressure and capacity
 
@@ -161,16 +165,8 @@ process exits with a configuration error.
 
 ## Troubleshooting
 
-| Symptom | Look at |
-|---|---|
-| Process exits immediately | Exit code `2`; run `fixwire check` |
-| `server.plaintext_rejected` | `require_tls = true`; configure TLS or opt out explicitly |
-| `server.duplicate_logon` | Another connection already owns the identity |
-| `session.sequence_too_low` | Peer reused a number; the session terminates by spec |
-| `session.heartbeat_timeout` | Peer went silent past the heartbeat window |
-| `runner.callback_queue_full` | Your handler is too slow; raise `callback_queue_size` or fix it |
-| `session.logon_rejected` | Admission policy refused the Logon |
-| No log file | Check `[log] file` permissions and that `max_bytes` has a `file` |
-
-Credentials (FIX `Username`/`Password`, 553/554) are not read from the
-configuration yet; see `CONFIGURATION.md`.
+Common startup, TLS, logon, sequence, backpressure, and shutdown failures —
+with the log event that names each — are in
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md). Credentials (FIX
+`Username`/`Password`, 553/554) are not read from the configuration; see
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md#session-authentication).

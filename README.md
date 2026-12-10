@@ -37,7 +37,8 @@ uv venv
 uv pip install -e ".[dev]"
 ```
 
-Requires Python 3.11+.
+Requires Python 3.11+. For wheel installs, the container, TLS, and durable
+state, see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Quick start
 
@@ -149,9 +150,12 @@ container. See [MILESTONES.md](MILESTONES.md) for delivery status and
 
 ## Documentation
 
+- [Install](docs/INSTALL.md)
 - [Configuration](docs/CONFIGURATION.md)
 - [Operations](docs/OPERATIONS.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Audit logging](docs/AUDIT_LOGGING.md)
+- [Versioning](docs/VERSIONING.md)
 - [FIX 4.4 conformance](docs/FIX44_CONFORMANCE.md)
 - [Known issues](docs/KNOWN_ISSUES.md)
 - [Boundaries](docs/design/boundaries.md)

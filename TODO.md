@@ -33,9 +33,11 @@ message, session-level ones included, so a dispatcher filters by `MsgType`.
 Without a handler the server stays a session endpoint: `FIXSession` answers
 session traffic, application traffic has nowhere to go.
 
-**Not done:** `fixwire serve` still passes no handler. Routing application
-messages needs a domain layer to route to, which is application work
-(`docs/design/boundaries.md`).
+**Not done:** none for the hook itself. `fixwire serve` now resolves
+`[server] on_message = "module:callable"` at startup and passes the
+function to `FIXServer`; `fixwire check` preflights the same reference.
+Routing application messages still needs a domain layer to route to, which
+is application work (`docs/design/boundaries.md`).
 
 ## Packaging (M7)
 
