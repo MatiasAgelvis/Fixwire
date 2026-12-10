@@ -37,6 +37,16 @@ MarketDataSnapshotFullRefresh, then logs out. Try `--symbols EURUSD,GBPUSD`
 on the venue and subscribe to either. The venue refuses orders politely
 (`example.venue.trading_not_enabled`): it quotes, it does not trade.
 
+To simulate several clients, run multiple drivers. Give each one its own
+`--sender`: the venue rejects a duplicate logon for the same identity, by
+spec.
+
+```sh
+# terminal 2 and 3 — two independent clients, same venue
+python examples/driver.py --port 9876 --sender CLIENT1
+python examples/driver.py --port 9876 --sender CLIENT2
+```
+
 This is the first example that sends **application** messages, so it exercises
 `FIXServer.on_message`, repeating groups (`NoMDEntries`), and the same session
 machinery as above. `tests/integration/test_demo_e2e.py` proves the path over
