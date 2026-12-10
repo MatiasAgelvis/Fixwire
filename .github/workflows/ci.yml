@@ -87,14 +87,20 @@ jobs:
           uv venv /tmp/wheel-smoke
           uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
           /tmp/wheel-smoke/bin/fixwire --help
-      - name: Generate SBOM for the distribution
-        uses: anchore/sbom-action@v0
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the distribution SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan dist
+          -o cyclonedx-json=fixwire.cdx.json
+      - name: Validate the distribution SBOM
+        run: python3 -c "import json; json.load(open('fixwire.cdx.json'))"
+      - uses: actions/upload-artifact@v4
         with:
-          path: dist
-          format: cyclonedx-json
-          output-file: fixwire.cdx.json
-          upload-artifact: true
-          artifact-name: fixwire-sbom
+          name: fixwire-sbom
+          path: fixwire.cdx.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: fixwire-dist
@@ -132,6 +138,20 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: 1
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+        id: syft
+      - name: Generate the image SBOM
+        run: >-
+          ${{ steps.syft.outputs.cmd }} scan docker:fixwire:ci
+          -o cyclonedx-json=fixwire-image.cdx.json
+      - name: Validate the image SBOM
+        run: python3 -c "import json; json.load(open('fixwire-image.cdx.json'))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixwire-image-sbom
+          path: fixwire-image.cdx.json
+          if-no-files-found: error
       - name: Enforce the compressed image size budget
         run: |
           size="$(docker save fixwire:ci | gzip -c | wc -c)"
