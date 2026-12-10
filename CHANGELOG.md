@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0rc1] - 2026-12-10
+
 ### Added
 
 - FIX 4.4 session engine: Logon, Logout, Heartbeat/TestRequest, ResendRequest,
@@ -26,6 +28,12 @@ All notable changes are recorded here. The format follows
 - Structured audit logging with an enforced taxonomy; structlog and stdlib
   records share one destination.
 - Distroless container image with a built-in healthcheck.
+- Tag-driven release pipeline: PyPI Trusted Publishing, a multi-arch GHCR
+  image, cosign keyless signatures, CycloneDX SBOMs, and a GitHub release.
+- CI supply-chain checks: `uv audit`, Trivy image scanning, the compressed
+  image size budget, and multi-arch build validation.
+- QuickFIX/J interop harness (`interop/run.sh`) for manual TCP and mTLS
+  checks against a third-party FIX engine.
 - Examples: acceptor, initiator, toy market-data venue, and a driver.
 - CI on Python 3.11, 3.12, and 3.13: lint, types, tests, wheel install smoke
   test, and container build.
