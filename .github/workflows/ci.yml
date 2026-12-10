@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: Lint and type-check
+    name: Lint, types, and dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -29,6 +29,8 @@ jobs:
         run: uv run ruff check src tests examples
       - name: Mypy
         run: uv run mypy src
+      - name: Audit dependencies
+        run: uv audit
 
   test:
     name: Tests (Python ${{ matrix.python-version }})
@@ -85,6 +87,14 @@ jobs:
           uv venv /tmp/wheel-smoke
           uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
           /tmp/wheel-smoke/bin/fixwire --help
+      - name: Generate SBOM for the distribution
+        uses: anchore/sbom-action@v0
+        with:
+          path: dist
+          format: cyclonedx-json
+          output-file: fixwire.cdx.json
+          upload-artifact: true
+          artifact-name: fixwire-sbom
       - uses: actions/upload-artifact@v4
         with:
           name: fixwire-dist
@@ -92,13 +102,21 @@ jobs:
           if-no-files-found: error
 
   docker:
-    name: Build container image
+    name: Build, scan, and size-check the image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
       - name: Build
-        run: docker build -t fixwire:ci .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: fixwire:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: Smoke-test the image
         run: docker run --rm fixwire:ci --help
       - name: Validate the example config in the image
@@ -106,3 +124,34 @@ jobs:
           docker run --rm
           -v "$PWD/docker/fixwire.toml:/etc/fixwire/fixwire.toml:ro"
           fixwire:ci check --config /etc/fixwire/fixwire.toml
+      - name: Scan for HIGH and CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: fixwire:ci
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+      - name: Enforce the compressed image size budget
+        run: |
+          size="$(docker save fixwire:ci | gzip -c | wc -c)"
+          echo "compressed image size: ${size} bytes"
+          test "${size}" -lt 209715200
+
+  docker-multiarch:
+    name: Validate linux/amd64 + linux/arm64 build
+    # Building both architectures under QEMU is slower; PRs get the amd64
+    # build above. This runs once per merge to catch a broken platform.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both architectures without pushing
+        run: >-
+          docker buildx build
+          --platform linux/amd64,linux/arm64
+          --output type=cacheonly
+          .
