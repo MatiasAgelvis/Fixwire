@@ -92,7 +92,7 @@ jobs:
         id: syft
       - name: Generate the distribution SBOM
         run: >-
-          ${{ steps.syft.outputs.cmd }} scan dist
+          ${{ steps.syft.outputs.cmd }} scan /tmp/wheel-smoke
           -o cyclonedx-json=fixwire.cdx.json
       - name: Validate the distribution SBOM
         run: python3 -c "import json; json.load(open('fixwire.cdx.json'))"
