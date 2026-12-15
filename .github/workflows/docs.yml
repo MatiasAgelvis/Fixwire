@@ -2,7 +2,7 @@ name: Docs
 
 on:
   push:
-    branches: [main]
+    branches: [develop]
     paths:
       - "docs/**"
       - "mkdocs.yml"
@@ -50,7 +50,7 @@ jobs:
           path: site
 
   deploy:
-    # Publish on pushes to main and manual runs; PRs only build.
+    # Publish on pushes to develop and manual runs; PRs only build.
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
