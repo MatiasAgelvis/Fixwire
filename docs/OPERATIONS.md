@@ -162,7 +162,7 @@ because `asyncio.Queue(maxsize=0)` is infinite.
 ## Container
 
 The image is distroless and runs as non-root. See
-[docker/README.md](../docker/README.md) for the build, run, and healthcheck.
+[docker/README.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/docker/README.md) for the build, run, and healthcheck.
 Mount the configuration at `/etc/fixwire/fixwire.toml`; without it the
 process exits with a configuration error.
 

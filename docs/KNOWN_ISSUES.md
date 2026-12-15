@@ -1,7 +1,7 @@
 # Known Issues
 
 > **Scope.** This file records confirmed defects and documented limitations.
-> Planned or deferred work belongs in [TODO.md](../TODO.md); out-of-scope
+> Planned or deferred work belongs in [TODO.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/TODO.md); out-of-scope
 > domains are listed under [Non-goals](#non-goals). A FIXwire release must
 > have no open entries under [Bugs](#bugs).
 
@@ -59,7 +59,7 @@ automatic recovery should drive it from its connection handler.
 
 Retention is bounded by message count (`[storage] outbox_max_messages`), not
 by age. A busy session can retain a full day of traffic. Pruning is defined
-in [TODO.md](../TODO.md) and needs a storage-format decision.
+in [TODO.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/TODO.md) and needs a storage-format decision.
 
 ### TLS and configuration reload
 
