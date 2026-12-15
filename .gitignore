@@ -55,5 +55,8 @@ Thumbs.db
 # uv
 uv.lock
 
+# MkDocs build output
+site/
+
 # Java (interop harness)
 interop/quickfixj/target/

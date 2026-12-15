@@ -1,0 +1,22 @@
+/* Landing page polish. Kept small so it does not fight the Material theme. */
+
+.fixwire-tagline {
+  font-size: 1.3rem;
+  line-height: 1.4;
+  margin-top: -0.4rem;
+  margin-bottom: 1.2rem;
+  color: var(--md-default-fg-color--light);
+}
+
+/* Row of call-to-action buttons under the hero. */
+.fixwire-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.6rem;
+}
+
+/* Make the home page hero breathe. */
+.md-content__inner > h1:first-child {
+  font-weight: 700;
+}

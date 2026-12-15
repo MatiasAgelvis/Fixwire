@@ -5,7 +5,7 @@ release line is **pre-1.0** (`0.1.0`): the wire behavior is stable enough to
 build against, but the Python API may still change in a minor release. V1.0
 is the first stability promise.
 
-The changelog is [CHANGELOG.md](../CHANGELOG.md), following
+The changelog is [CHANGELOG.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/CHANGELOG.md), following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## What counts as public

@@ -127,7 +127,7 @@ equal this server's `target_comp_id`, and its `TargetCompID` must equal
 
 If you want a runnable counterparty before writing one, the examples ship a
 matched acceptor/initiator pair (both default to `SERVER`/`CLIENT`) and a
-one-command demo. See [examples/README.md](../examples/README.md) for the
+one-command demo. See [examples/README.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/examples/README.md) for the
 client/venue pair and the demo.
 
 ## Application messages
@@ -235,7 +235,7 @@ volumes:
 
 Mount `[storage]` directories writable by uid 65532. Healthcheck details and
 how to probe from outside the container:
-[docker/README.md](../docker/README.md).
+[docker/README.md](https://github.com/MatiasAgelvis/Fixwire/blob/develop/docker/README.md).
 
 ## Verifying a release
 

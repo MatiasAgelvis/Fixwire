@@ -1,0 +1,133 @@
+site_name: FIXwire
+site_description: A banking-grade FIX 4.4 protocol engine in Python asyncio.
+site_url: https://matiasagelvis.github.io/Fixwire/
+repo_url: https://github.com/MatiasAgelvis/Fixwire
+repo_name: MatiasAgelvis/Fixwire
+edit_uri: edit/develop/docs/
+copyright: Apache-2.0 licensed. Copyright Matias Agelvis.
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+
+extra_css:
+  - stylesheets/extra.css
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts:
+      - Overview: concepts/index.md
+      - Messages and groups: concepts/messages.md
+      - Parser and framing: concepts/parser.md
+      - Session state machine: concepts/session.md
+      - The runner: concepts/runner.md
+      - The server: concepts/server.md
+      - Transports: concepts/transports.md
+      - Durability: concepts/durability.md
+      - Configuration and CLI: concepts/configuration.md
+  - API reference:
+      - Overview: api/index.md
+      - Core: api/core.md
+      - Runtime: api/runtime.md
+      - Transports: api/transport.md
+      - Persistence: api/persistence.md
+      - Configuration and CLI: api/config.md
+  - Guides:
+      - Install: INSTALL.md
+      - Configuration reference: CONFIGURATION.md
+      - Operations: OPERATIONS.md
+      - Troubleshooting: TROUBLESHOOTING.md
+      - Audit logging: AUDIT_LOGGING.md
+      - Versioning: VERSIONING.md
+      - Known issues: KNOWN_ISSUES.md
+  - Design:
+      - Boundaries: design/boundaries.md
+      - Session and transport: design/session-transport.md
+  - Reference:
+      - FIX 4.4 conformance: FIX44_CONFORMANCE.md
+      - M4 review checklists: M4_REVIEW_CHECKLISTS.md
+      - Release checklist: RELEASE_CHECKLIST.md
+      - Milestone tagging: MILESTONE_TAGGING.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            filters:
+              - "!^_"
+            merge_init_into_class: true
+            separate_signature: true
+            show_signature_annotations: true
+            show_if_no_docstring: false
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - footnotes
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.details
+  - pymdownx.snippets
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+
+watch:
+  - src
