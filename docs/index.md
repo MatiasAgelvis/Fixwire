@@ -17,7 +17,7 @@ hide:
 [Get started :material-arrow-right:](getting-started.md){ .md-button .md-button--primary }
 [Concepts](concepts/index.md){ .md-button }
 [API reference](api/index.md){ .md-button }
-[GitHub :fontawesome/brands/github:](https://github.com/MatiasAgelvis/Fixwire){ .md-button }
+[GitHub :fontawesome-brands-github:](https://github.com/MatiasAgelvis/Fixwire){ .md-button }
 
 </div>
 
