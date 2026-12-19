@@ -6,6 +6,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MkDocs documentation site at <https://matiasagelvis.github.io/Fixwire/>:
+  per-subsystem Concepts pages and an API reference generated from the
+  docstrings, deployed from `develop` on every merge.
+
 ## [1.0.0] - 2026-12-10
 
 First stable release. It is `1.0.0rc2` plus the release-hardening fixes:

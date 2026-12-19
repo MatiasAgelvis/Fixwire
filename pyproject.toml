@@ -36,6 +36,7 @@ fixwire = "fixwire.cli:main"
 [project.urls]
 Homepage = "https://github.com/MatiasAgelvis/Fixwire"
 Repository = "https://github.com/MatiasAgelvis/Fixwire"
+Documentation = "https://matiasagelvis.github.io/Fixwire/"
 
 [project.optional-dependencies]
 dev = [

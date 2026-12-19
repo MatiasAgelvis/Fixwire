@@ -167,6 +167,10 @@ the container. See [MILESTONES.md](MILESTONES.md) for delivery status and
 
 ## Documentation
 
+Full documentation — the architecture Concepts and the generated API
+reference, alongside the guides below — is published at
+<https://matiasagelvis.github.io/Fixwire/>.
+
 - [Install](docs/INSTALL.md)
 - [Configuration](docs/CONFIGURATION.md)
 - [Operations](docs/OPERATIONS.md)
